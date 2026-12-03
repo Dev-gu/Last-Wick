@@ -2,6 +2,8 @@
 
 **[▶ Play Last Wick in your browser](https://dev-gu.github.io/Last-Wick/)**
 
+(If that link isn't live yet, [this mirror](https://raw.githack.com/Dev-gu/Last-Wick/main/index.html) plays the same file straight from the repo.)
+
 A gothic, creepy-cute roguelike. You are a little wax candle lit by Gloam's last gravekeeper, carrying the last flame down through eight haunted places to put out Queen Ninefold.
 
 Everything is drawn in code with bold-stroke vector art, and every sound and note of music is synthesized live. There are no image or audio files.
