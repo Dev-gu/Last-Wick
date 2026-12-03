@@ -1,0 +1,27 @@
+const { chromium } = require('playwright');
+(async () => {
+  const b = await chromium.launch();
+  const pg = await b.newPage({ viewport: { width: 1920, height: 1080 } });
+  const errs = []; pg.on('pageerror', e => errs.push(e.message + ' ' + (e.stack||'').split('\n').slice(1,3).join(' ')));
+  await pg.goto('file:///home/claude/lastwick/dist/index.html');
+  await pg.waitForTimeout(2500);
+  await pg.keyboard.press('Enter'); await pg.waitForTimeout(500);
+  const S = async (name, fn, wait) => { if (fn) await pg.evaluate(fn); await pg.waitForTimeout(wait || 1500); await pg.screenshot({ path: '/tmp/claude-0/shots/s_' + name + '.png' }); };
+  await S('shrine', () => go('shrine'));
+  await S('grimoire', () => go('grimoire'));
+  await S('settings', () => { App.settingsBack = 'title'; go('settings'); });
+  await S('credits', () => go('credits'));
+  await S('story', () => startRun('campaign', 'wick', false), 6000);
+  await S('chapter', () => go('chapter'), 4000);
+  await S('play', () => go('play', () => Music.set('play')), 4000);
+  await S('levelup', () => { G.levelQueue = 1; }, 1500);
+  await pg.evaluate(() => closeOverlay());
+  await S('chest', () => { G.chestQueue.push(3); }, 4500);
+  await pg.evaluate(() => closeOverlay());
+  await S('pause', () => openOverlay('pause'), 800);
+  await pg.evaluate(() => closeOverlay());
+  await S('shop', () => { G.coins = 140; go('shop', () => { rollShop(); }); }, 1500);
+  await S('gameover', () => { endRun(false); go('gameover'); }, 2500);
+  await S('victory', () => { G.ended = false; endRun(true); go('victory'); }, 9000);
+  console.log(errs.join('\n') || 'no errors'); await b.close();
+})();

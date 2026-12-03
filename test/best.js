@@ -1,0 +1,11 @@
+const { chromium } = require('playwright');
+(async () => { const b = await chromium.launch(); const pg = await b.newPage({ viewport: { width: 1920, height: 1080 } });
+ const errs = []; pg.on('pageerror', e => errs.push(e.message));
+ await pg.goto('file:///home/claude/lastwick/dist/index.html');
+ await pg.evaluate(() => { const s = { v: 1, seen: {} }; for (const k of ['mourn','grub','waxling','babe','cog','tolltaker','scarecrow','mire','chandler','tick']) s.seen[k] = true; localStorage.setItem('lastwick_save_v1', JSON.stringify(s)); });
+ await pg.reload(); await pg.waitForTimeout(1200);
+ await pg.evaluate(() => { Sound.start(); setStateNow('bestiary'); }); await pg.waitForTimeout(800);
+ await pg.screenshot({ path: '/tmp/claude-0/shots/bestiary.png' });
+ await pg.evaluate(() => { setStateNow('credits'); }); await pg.waitForTimeout(800);
+ await pg.screenshot({ path: '/tmp/claude-0/shots/credits.png' });
+ console.log(errs.join('\n') || 'ok'); await b.close(); })();
