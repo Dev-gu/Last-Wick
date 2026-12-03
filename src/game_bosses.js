@@ -24,12 +24,12 @@ function spawnBoss(id) {
   const d = BOSSES[id], p = G.player;
   const a = R(TAU);
   const x = clamp(p.x + Math.cos(a) * 650, 150, G.w - 150), y = clamp(p.y + Math.sin(a) * 500, 150, G.h - 150);
-  let hp = d.hp * (G.hard ? HARD.boss : 1) * (1 + 0.01 * dread());
+  let hp = d.hp * (G.hard ? HARD.boss : 1) * (1 + 0.01 * dread()) * Math.pow(G.over || 1, 0.85);
   if (G.mode === 'endless') hp *= (0.5 + G.endlessCycle * 0.6) * Math.pow(1.06, G.total / 60) * 0.5;
   G.boss = {
     isBoss: true, id, def: d, x, y, ox: x, oy: y, vx: 0, vy: 0, kx: 0, ky: 0, r: d.r, hp, maxHp: hp, phase: 1,
     state: 'intro', st: 2.2, atk: -1, flash: 0, seed: R(100), mouth: 0, ring: 0, aim: 0, reach: 0, face: 1, dead: false, active: false,
-    spawnT: 0, sub: 0, n: 0, dmg: d.dmg * (G.hard ? HARD.dmg : 1) * (G.mode === 'endless' ? 1 + G.total / 600 : 1), dispHp: hp,
+    spawnT: 0, sub: 0, n: 0, dmg: d.dmg * (G.hard ? HARD.dmg : 1) * (G.mode === 'endless' ? 1 + G.total / 600 : 1) * Math.pow(G.over || 1, 0.3) * defenseFactor(), dispHp: hp,
   };
   G.bossBanner = { name: d.name, title: d.title, t: 0 };
   Sound.play('bossRoar'); Music.set('boss'); Input.rumble(0.7, 0.4, 800);

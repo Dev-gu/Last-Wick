@@ -33,7 +33,7 @@ Vibration can be turned off in Settings > Controller. Unplugging the controller 
 - **Campaign:** 8 chapters, about 2 hours, each with its own biome, creatures, story whispers, a boss and a page from the gravekeeper's journal. Old Tallow's candle market sits between chapters.
 - **Endless Night:** unlocked by clearing Chapter I. Every biome and boss cycles with rising difficulty.
 - **Hard mode:** unlocked by clearing Chapter III.
-- **Dread:** the dead scale with *your* power. Every weapon level and relic stack raises Dread, which makes enemies tougher, hit harder and come faster.
+- **Dread:** the dead scale with *your* power. Every weapon level and relic stack raises Dread. From Chapter II on, enemies are also matched to your build's real damage output: if you outgrow a chapter, they get tougher, hit harder, come in larger numbers and shrug off knockback. From Chapter III, going untouched for a while builds pressure (shown as ▲ next to Dread) until the dark finds a way through.
 - **Range:** every weapon has a range. Raise it with the Lantern Lens relic, the Far Sight shrine upgrade and weapon level-ups.
 - **Creatures:** 32 enemy types and 8 bosses, plus 6 variant types (Swift, Hulking, Warded, Splitting, Vengeful, Gilded) that show up more as you go deeper. A Bestiary records what you've banished.
 - **Builds:** 10 weapons (levels 1 to 6), 13 relics, treasure chests, rerolls and a shop.

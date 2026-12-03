@@ -336,7 +336,7 @@ function overlayPause(c, t) {
   if (UI.button(c, 'abandon', bx, 712, 400, 72, 'Abandon Run', { hot: '#5a1a2a' })) { App.confirm = 'abandon'; UI.reset(); }
   txt(c, 'Kills ' + G.kills + '   ·   Coins ' + G.coins + '   ·   Time ' + fmtTime(G.total), W / 2, 850, 26, P.fog);
   const Sx = G.stats, pct = v => (v >= 1 ? '+' : '') + Math.round((v - 1) * 100) + '%';
-  txt(c, 'Damage ' + pct(Sx.might) + '   ·   Range ' + pct(Sx.range) + '   ·   Area ' + pct(Sx.area) + '   ·   Cooldowns ' + pct(Sx.cdMul) + '   ·   Armor ' + Sx.armor + '   ·   Dread ' + dread(), W / 2, 900, 24, P.lilac);
+  txt(c, 'Damage ' + pct(Sx.might) + '   ·   Range ' + pct(Sx.range) + '   ·   Area ' + pct(Sx.area) + '   ·   Cooldowns ' + pct(Sx.cdMul) + '   ·   Armor ' + Sx.armor + '   ·   Dread ' + dreadShown(), W / 2, 900, 24, P.lilac);
 }
 
 /* ------------------------------ SHOP ------------------------------ */

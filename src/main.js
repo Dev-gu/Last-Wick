@@ -17,7 +17,7 @@ function stepGame(dt) {
   updatePlayer(d);
   updateWeapons(d);
   updateProjectiles(d);
-  if (!G.dead && !G.won) spawnTick(d);
+  if (!G.dead && !G.won) { updateOver(d); spawnTick(d); }
   updateEnemies(d);
   updateBoss(d);
   updateTele(d);
@@ -60,14 +60,18 @@ function stepGame(dt) {
 function botInput() {
   const p = G.player;
   let fx = 0, fy = 0;
-  for (const e of G.enemies) { const d2 = dist2(e.x, e.y, p.x, p.y); if (d2 < 260 * 260) { const d = Math.sqrt(d2) || 1; fx -= (e.x - p.x) / d * (260 - d); fy -= (e.y - p.y) / d * (260 - d); } }
+  let close = 0;
+  for (const e of G.enemies) { const d2 = dist2(e.x, e.y, p.x, p.y); if (d2 < 320 * 320) { const d = Math.sqrt(d2) || 1, w = (320 - d) * (320 - d) / 320; fx -= (e.x - p.x) / d * w; fy -= (e.y - p.y) / d * w; if (d < 70 + e.r) close++; } }
+  // circle-strafe: drift sideways around the crowd instead of backing into a wall
+  { const tx = -fy, ty = fx; p.botSide = p.botSide || 1; if (Math.random() < 0.002) p.botSide *= -1; fx += tx * 0.6 * p.botSide; fy += ty * 0.6 * p.botSide; }
+  if (close >= 2 && p.dashCd <= 0) p.dashBuf = 0.1;
   for (const b of G.ebul) { const d2 = dist2(b.x, b.y, p.x, p.y); if (d2 < 200 * 200) { const d = Math.sqrt(d2) || 1; fx -= (b.x - p.x) / d * (200 - d) * 1.5; fy -= (b.y - p.y) / d * (200 - d) * 1.5; } }
   if (G.boss && !G.boss.dead) { const b = G.boss, d = Math.hypot(b.x - p.x, b.y - p.y) || 1; if (d < 380) { fx -= (b.x - p.x) / d * 400; fy -= (b.y - p.y) / d * 400; } }
   for (const t of G.tele) if (t.kind === 'circle' && !t.soft && dist2(t.x, t.y, p.x, p.y) < (t.r + 40) * (t.r + 40)) { const d = Math.hypot(p.x - t.x, p.y - t.y) || 1; fx += (p.x - t.x) / d * 500; fy += (p.y - t.y) / d * 500; }
   // seek pickups when safe
   if (Math.hypot(fx, fy) < 150) { let best = null, bd = 1e12; for (const k of G.pickups) { const d = dist2(k.x, k.y, p.x, p.y); if (d < bd) { bd = d; best = k; } } if (best) { const d = Math.sqrt(bd) || 1; fx += (best.x - p.x) / d * 200; fy += (best.y - p.y) / d * 200; } }
   // stay away from walls
-  fx += (G.w / 2 - p.x) * 0.08; fy += (G.h / 2 - p.y) * 0.08;
+  fx += (G.w / 2 - p.x) * 0.12; fy += (G.h / 2 - p.y) * 0.12;
   if (G.door) { fx = G.door.x - p.x; fy = G.door.y - 20 - p.y; }
   // unstick from obstacles: steer sideways when barely moving
   if (Math.hypot(p.vx, p.vy) < 40 && Math.hypot(fx, fy) > 50) { const tx = fx; fx = -fy; fy = tx; }

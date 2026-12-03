@@ -151,7 +151,7 @@ function drawHUD(c, t) {
   const killR = W - 76 - coinW - 36;
   txt(c, killStr, killR, 133, 26, P.bone, { align: 'right' });
   c.save(); c.translate(killR - killW - 22, 132); Icons.skull(c, 26); c.restore();
-  { const D = dread(); txt(c, 'Dread ' + D, W - 40, 168, 22, D > 40 ? P.rose : D > 20 ? P.flame : P.lilac, { align: 'right' }); }
+  { const D = dreadShown(); txt(c, 'Dread ' + D + ((G.pressure || 0) > 0.5 ? ' ▲' : ''), W - 40, 168, 22, D > 40 ? P.rose : D > 20 ? P.flame : P.lilac, { align: 'right' }); }
   // boss countdown or boss bar
   if (G.mode !== 'endless' && !G.bossSpawned) {
     const left = C.bossAt - G.time;

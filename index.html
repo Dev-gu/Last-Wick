@@ -2414,8 +2414,8 @@ function addCoins(n) { G.coins += n; G.coinsEarned += n; }
 function hurtPlayer(dmg, sx, sy) {
   const p = G.player;
   if (G.dead || G.won || p.inv > 0 || p.dashT > 0 || DEBUG.god) return false;
-  const d = Math.max(1, Math.round(dmg - G.stats.armor));
-  p.hp -= d; p.inv = 0.65; p.hurtT = 0.3;
+  const d = Math.max(1, Math.round(Math.max(dmg * 0.3, dmg - G.stats.armor)));
+  p.hp -= d; p.inv = 0.65; p.hurtT = 0.3; pressureHit();
   G.hurtFlash = 1; G.trauma = Math.min(1, G.trauma + 0.45); G.hitstop = Math.max(G.hitstop, 0.07);
   Sound.play('hurt'); Input.rumble(0.45, 0.8, 170);
   FX.text(p.x, p.y - 44, '-' + d, P.danger, 34, true);
@@ -2531,9 +2531,34 @@ function spawnPos(minD, maxD) {
   return [clamp(p.x + R(-1, 1) * maxD, 60, G.w - 60), clamp(p.y + R(-1, 1) * maxD, 60, G.h - 60)];
 }
 // Dread: the stronger your build (every weapon level and relic stack), the harder the dead push back
+/* ---- build strength: a rough damage-per-second estimate of the current loadout ----
+   Counts every weapon at its real stats with might, cooldowns, crits, area, extra
+   projectiles and duration, assuming a typical crowd. Only ratios matter. */
+function weaponDPS(w, S) {
+  const s = w.s, n = k => (s.count || 1) + (k ? S.amount : 0), cd = v => v * S.cdMul, ar = S.area;
+  switch (w.id) {
+    case 'ember': return s.dmg * n(1) * (1 + 0.6 * Math.min(4, s.pierce - 1)) * (s.size > 1 ? 1.15 : 1) / cd(s.cd);
+    case 'moths': return s.dmg * n(1) * 0.75 / s.hitCd * (1 + (s.spin - 3) * 0.15) * Math.sqrt(s.radius / 100);
+    case 'scythe': return s.dmg * 3.2 * (1 + s.back * 0.8) * ar * Math.sqrt(S.melee * s.range / 170) / cd(s.cd);
+    case 'wail': return s.dmg * 3.5 * Math.pow(s.radius * ar * S.melee / 240, 1.6) / cd(s.cd);
+    case 'hexcandle': return s.dmg * n(1) * 2.4 * Math.pow(s.radius * ar / 100, 1.6) / cd(s.cd);
+    case 'thorns': return s.dmg * s.chains * (s.twice ? 2 : 1) * 0.85 / cd(s.cd);
+    case 'crows': return s.dmg * n(1) * 1.1 / cd(s.cd);
+    case 'needles': return s.dmg * n(1) * 1.4 * Math.pow(s.radius * ar / 55, 1.4) / cd(s.cd);
+    case 'ichor': return s.dmg / s.tick * Math.min(6, s.dur * S.dur / s.every) * 0.35 * Math.pow(s.radius * ar / 42, 1.4);
+    case 'bell': return s.dmg * s.count * 6 * Math.pow(s.radius * ar / 165, 1.6) / cd(s.cd);
+  }
+  return 0;
+}
+function buildDPS() {
+  const S = G.stats; let d = 0;
+  for (const w of G.weapons) d += weaponDPS(w, S);
+  return d * S.might * (1 + S.crit) * Math.sqrt(S.range);
+}
 function playerPower() { let n = 0; for (const w of G.weapons) n += w.lvl; for (const k in G.relics) n += G.relics[k]; return n; }
 function dread() { return Math.max(0, playerPower() - 1); }
-function difficulty() {
+// enemy health and damage before the player-strength factor
+function baseDifficulty() {
   const C = chapterDef(), tt = clamp(G.time / C.bossAt, 0, 1), D = dread();
   let hp = C.hp * (1 + 0.55 * tt) * (1 + 0.012 * D), dmg = C.dmg * (1 + 0.25 * tt) * (1 + 0.005 * D);
   if (G.mode === 'endless') {
@@ -2543,15 +2568,63 @@ function difficulty() {
   if (G.hard) { hp *= HARD.hp; dmg *= HARD.dmg; }
   return { hp, dmg, tt, D };
 }
+/* ---- Overpower: keeps the dead matched to the player's CURRENT stats ----
+   Compares the build's damage output to the health enemies already have. Once the
+   build outgrows the chapter (past a grace threshold that is generous in Chapter I),
+   enemies gain health, damage, numbers and speed to close the gap. A long stretch
+   without being hurt adds "pressure" on top. Recomputed each second, eased in. */
+const OVER_REF = [620, 520, 330, 320, 360, 500, 600, 680];
+const OVER_TUNE = { hp: 0.9, ref: 1, rate: 0.15, rateMax: 1.35, max: 0.1, maxMax: 1.25, dmg: 0.2 };
+function overTarget() {
+  const b = baseDifficulty(), K = buildDPS() / b.hp;
+  const ref = G.mode === 'endless' ? 260 : OVER_REF[Math.min(G.chapter, OVER_REF.length - 1)];
+  return Math.max(1, K / (ref * OVER_TUNE.ref));
+}
+function updateOver(dt) {
+  G.overT = (G.overT || 0) - dt;
+  if (G.overT <= 0) { G.overT = 1; G.overGoal = overTarget(); }
+  G.over = G.over || 1;
+  G.over += ((G.overGoal || 1) - G.over) * Math.min(1, dt * 0.25);
+  // pressure: keeps climbing while nothing touches you (never in Chapters I and II).
+  // Every hit you take bleeds some of it off, so it settles where you start getting hurt.
+  G.calmT = (G.calmT || 0) + dt;
+  G.pressure = G.pressure || 0;
+  if ((G.mode === 'endless' ? G.total > 300 : G.chapter >= 2) && G.calmT > 20 && !G.boss) {
+    const was = G.pressure;
+    G.pressure = Math.min(4, G.pressure + dt / 40);
+    if (was < 1 && G.pressure >= 1 && !G.pressureWarned) { G.pressureWarned = true; FX.banner('', 'The dark grows bolder while your flame stays untouched', P.lilac, true); Sound.play('whisper'); }
+  }
+}
+function pressureHit() { G.calmT = 0; G.pressure = (G.pressure || 0) * 0.85; }
+function difficulty() {
+  const d = baseDifficulty(), o = G.over || 1, pr = G.pressure || 0;
+  d.over = o; d.pressure = pr;
+  d.hp *= Math.pow(o, OVER_TUNE.hp) * (1 + 0.3 * pr);
+  d.dmg *= Math.pow(o, OVER_TUNE.dmg) * defenseFactor() * (1 + 0.1 * pr);
+  d.rate = Math.min(OVER_TUNE.rateMax, 1 + OVER_TUNE.rate * (o - 1)) * Math.min(2, 1 + 0.25 * pr);
+  d.max = Math.min(OVER_TUNE.maxMax, 1 + OVER_TUNE.max * (o - 1)) * (1 + 0.15 * pr);
+  d.spd = Math.min(1.22, 1 + 0.05 * (o - 1)) * (1 + 0.05 * Math.min(2, pr));
+  return d;
+}
+// enemies hit harder when the player is far tougher than the chapter expects
+function defenseFactor() {
+  const S = G.stats, exp = 100 + 14 * (G.mode === 'endless' ? Math.min(7, G.total / 240) : G.chapter);
+  const tough = (S.maxHp / exp) * (1 + S.regen * 0.06) * (1 + S.armor * 0.06);
+  return Math.max(1, Math.pow(tough, 0.4));
+}
+// what the HUD shows as Dread: power count plus how far the dead have risen to meet you
+function dreadShown() { return dread() + Math.round(((G.over || 1) - 1) * 25 + (G.pressure || 0) * 10); }
 function spawnEnemy(type, x, y, opts) {
   const d = ENEMIES[type], df = difficulty(), elite = opts && opts.elite;
   const e = {
     id: _eid++, type, def: d, x, y, ox: x, oy: y, vx: 0, vy: 0, kx: 0, ky: 0,
-    r: d.r * (elite ? 1.55 : 1), hp: d.hp * df.hp * (elite ? 11 : 1), spd: d.spd * R(0.92, 1.08) * (G.hard ? HARD.spd : 1) * (elite ? 0.9 : 1),
+    r: d.r * (elite ? 1.55 : 1), hp: d.hp * df.hp * (elite ? 11 : 1), spd: d.spd * R(0.92, 1.08) * df.spd * (G.hard ? HARD.spd : 1) * (elite ? 0.9 : 1),
     dmg: d.dmg * df.dmg * (elite ? 1.4 : 1), elite: !!elite, flash: 0, seed: R(100), st: R(0.5, 2.5), state: 'move', face: 1, look: 0,
     charge: 0, spawnT: 0, sq: 0, dead: false, blink: false, blinkT: R(1, 4), phase: 'in', fuse: 0, hitCd: 0, wob: R(TAU), frozen: 0,
   };
   e.maxHp = e.hp;
+  // overpowered builds meet dead that shrug off knockback
+  e.kres = 1 / (1 + 0.25 * (df.over - 1) + 0.3 * df.pressure);
   G.enemies.push(e);
   if (elite) { FX.banner('', 'An elite ' + d.name + ' approaches', P.danger, true); Sound.play('spawnElite'); }
   return e;
@@ -2604,9 +2677,9 @@ function spawnTick(dt) {
     }
   }
   if (G.time >= C.bossAt && !G.bossSpawned) spawnBoss(C.boss);
-  let rate = lerp(C.rate[0], C.rate[1], df.tt) * (1 + 0.004 * df.D) * (G.hard ? HARD.rate : 1) * (G.boss ? 0.3 : 1) * (G.bossDead ? 0 : 1);
-  if (G.mode === 'endless') rate = (2 + Math.min(5, G.total / 120)) * (G.hard ? HARD.rate : 1) * (G.boss ? 0.4 : 1);
-  const maxA = G.mode === 'endless' ? Math.min(240, 90 + G.total / 6) : lerp(C.max[0], C.max[1], df.tt);
+  let rate = lerp(C.rate[0], C.rate[1], df.tt) * (1 + 0.004 * df.D) * df.rate * (G.hard ? HARD.rate : 1) * (G.boss ? 0.3 : 1) * (G.bossDead ? 0 : 1);
+  if (G.mode === 'endless') rate = (2 + Math.min(5, G.total / 120)) * df.rate * (G.hard ? HARD.rate : 1) * (G.boss ? 0.4 : 1);
+  const maxA = Math.min(300, (G.mode === 'endless' ? Math.min(240, 90 + G.total / 6) : lerp(C.max[0], C.max[1], df.tt)) * df.max);
   G.spawnAcc += rate * dt;
   while (G.spawnAcc >= 1) {
     G.spawnAcc -= 1;
@@ -2760,7 +2833,7 @@ function damageEnemy(e, dmg, sx, sy, knock, o) {
   if (e.ward > 0) { const soak = Math.min(e.ward, dmg); e.ward -= soak; dmg -= soak; e.flash = 0.06; if (e.ward <= 0) { FX.ring(e.x, e.y, e.r, e.r * 2.4, 0.3, '#8fe8ff', 4); Sound.play('break'); } if (dmg <= 0) { if (!o.quiet) Sound.play('hit', { pitch: 1.6 }); return true; } }
   G.dmgDealt += Math.min(dmg, Math.max(0, e.hp));
   e.hp -= dmg; e.flash = 0.09; e.sq = 0.22;
-  if (knock) { const a = angTo(sx, sy, e.x, e.y), k = knock * G.stats.knock; e.kx += Math.cos(a) * k; e.ky += Math.sin(a) * k; }
+  if (knock) { const a = angTo(sx, sy, e.x, e.y), k = knock * G.stats.knock * (e.kres || 1); e.kx += Math.cos(a) * k; e.ky += Math.sin(a) * k; }
   if (!o.noText && Save.data.settings.dmgNums) FX.dmgNum(e, dmg, crit);
   if (crit) Sound.play('crit'); else if (!o.quiet) Sound.play('hit');
   if (!Save.data.settings.reduceFx) FX.burst(e.x, e.y, crit ? 5 : 2, { col: e.def.blood, spd: 180, life: 0.3, size: 3 });
@@ -3179,12 +3252,12 @@ function spawnBoss(id) {
   const d = BOSSES[id], p = G.player;
   const a = R(TAU);
   const x = clamp(p.x + Math.cos(a) * 650, 150, G.w - 150), y = clamp(p.y + Math.sin(a) * 500, 150, G.h - 150);
-  let hp = d.hp * (G.hard ? HARD.boss : 1) * (1 + 0.01 * dread());
+  let hp = d.hp * (G.hard ? HARD.boss : 1) * (1 + 0.01 * dread()) * Math.pow(G.over || 1, 0.85);
   if (G.mode === 'endless') hp *= (0.5 + G.endlessCycle * 0.6) * Math.pow(1.06, G.total / 60) * 0.5;
   G.boss = {
     isBoss: true, id, def: d, x, y, ox: x, oy: y, vx: 0, vy: 0, kx: 0, ky: 0, r: d.r, hp, maxHp: hp, phase: 1,
     state: 'intro', st: 2.2, atk: -1, flash: 0, seed: R(100), mouth: 0, ring: 0, aim: 0, reach: 0, face: 1, dead: false, active: false,
-    spawnT: 0, sub: 0, n: 0, dmg: d.dmg * (G.hard ? HARD.dmg : 1) * (G.mode === 'endless' ? 1 + G.total / 600 : 1), dispHp: hp,
+    spawnT: 0, sub: 0, n: 0, dmg: d.dmg * (G.hard ? HARD.dmg : 1) * (G.mode === 'endless' ? 1 + G.total / 600 : 1) * Math.pow(G.over || 1, 0.3) * defenseFactor(), dispHp: hp,
   };
   G.bossBanner = { name: d.name, title: d.title, t: 0 };
   Sound.play('bossRoar'); Music.set('boss'); Input.rumble(0.7, 0.4, 800);
@@ -4307,7 +4380,7 @@ function drawHUD(c, t) {
   const killR = W - 76 - coinW - 36;
   txt(c, killStr, killR, 133, 26, P.bone, { align: 'right' });
   c.save(); c.translate(killR - killW - 22, 132); Icons.skull(c, 26); c.restore();
-  { const D = dread(); txt(c, 'Dread ' + D, W - 40, 168, 22, D > 40 ? P.rose : D > 20 ? P.flame : P.lilac, { align: 'right' }); }
+  { const D = dreadShown(); txt(c, 'Dread ' + D + ((G.pressure || 0) > 0.5 ? ' ▲' : ''), W - 40, 168, 22, D > 40 ? P.rose : D > 20 ? P.flame : P.lilac, { align: 'right' }); }
   // boss countdown or boss bar
   if (G.mode !== 'endless' && !G.bossSpawned) {
     const left = C.bossAt - G.time;
@@ -4815,7 +4888,7 @@ function overlayPause(c, t) {
   if (UI.button(c, 'abandon', bx, 712, 400, 72, 'Abandon Run', { hot: '#5a1a2a' })) { App.confirm = 'abandon'; UI.reset(); }
   txt(c, 'Kills ' + G.kills + '   ·   Coins ' + G.coins + '   ·   Time ' + fmtTime(G.total), W / 2, 850, 26, P.fog);
   const Sx = G.stats, pct = v => (v >= 1 ? '+' : '') + Math.round((v - 1) * 100) + '%';
-  txt(c, 'Damage ' + pct(Sx.might) + '   ·   Range ' + pct(Sx.range) + '   ·   Area ' + pct(Sx.area) + '   ·   Cooldowns ' + pct(Sx.cdMul) + '   ·   Armor ' + Sx.armor + '   ·   Dread ' + dread(), W / 2, 900, 24, P.lilac);
+  txt(c, 'Damage ' + pct(Sx.might) + '   ·   Range ' + pct(Sx.range) + '   ·   Area ' + pct(Sx.area) + '   ·   Cooldowns ' + pct(Sx.cdMul) + '   ·   Armor ' + Sx.armor + '   ·   Dread ' + dreadShown(), W / 2, 900, 24, P.lilac);
 }
 
 /* ------------------------------ SHOP ------------------------------ */
@@ -5154,7 +5227,7 @@ function stepGame(dt) {
   updatePlayer(d);
   updateWeapons(d);
   updateProjectiles(d);
-  if (!G.dead && !G.won) spawnTick(d);
+  if (!G.dead && !G.won) { updateOver(d); spawnTick(d); }
   updateEnemies(d);
   updateBoss(d);
   updateTele(d);
@@ -5197,14 +5270,18 @@ function stepGame(dt) {
 function botInput() {
   const p = G.player;
   let fx = 0, fy = 0;
-  for (const e of G.enemies) { const d2 = dist2(e.x, e.y, p.x, p.y); if (d2 < 260 * 260) { const d = Math.sqrt(d2) || 1; fx -= (e.x - p.x) / d * (260 - d); fy -= (e.y - p.y) / d * (260 - d); } }
+  let close = 0;
+  for (const e of G.enemies) { const d2 = dist2(e.x, e.y, p.x, p.y); if (d2 < 320 * 320) { const d = Math.sqrt(d2) || 1, w = (320 - d) * (320 - d) / 320; fx -= (e.x - p.x) / d * w; fy -= (e.y - p.y) / d * w; if (d < 70 + e.r) close++; } }
+  // circle-strafe: drift sideways around the crowd instead of backing into a wall
+  { const tx = -fy, ty = fx; p.botSide = p.botSide || 1; if (Math.random() < 0.002) p.botSide *= -1; fx += tx * 0.6 * p.botSide; fy += ty * 0.6 * p.botSide; }
+  if (close >= 2 && p.dashCd <= 0) p.dashBuf = 0.1;
   for (const b of G.ebul) { const d2 = dist2(b.x, b.y, p.x, p.y); if (d2 < 200 * 200) { const d = Math.sqrt(d2) || 1; fx -= (b.x - p.x) / d * (200 - d) * 1.5; fy -= (b.y - p.y) / d * (200 - d) * 1.5; } }
   if (G.boss && !G.boss.dead) { const b = G.boss, d = Math.hypot(b.x - p.x, b.y - p.y) || 1; if (d < 380) { fx -= (b.x - p.x) / d * 400; fy -= (b.y - p.y) / d * 400; } }
   for (const t of G.tele) if (t.kind === 'circle' && !t.soft && dist2(t.x, t.y, p.x, p.y) < (t.r + 40) * (t.r + 40)) { const d = Math.hypot(p.x - t.x, p.y - t.y) || 1; fx += (p.x - t.x) / d * 500; fy += (p.y - t.y) / d * 500; }
   // seek pickups when safe
   if (Math.hypot(fx, fy) < 150) { let best = null, bd = 1e12; for (const k of G.pickups) { const d = dist2(k.x, k.y, p.x, p.y); if (d < bd) { bd = d; best = k; } } if (best) { const d = Math.sqrt(bd) || 1; fx += (best.x - p.x) / d * 200; fy += (best.y - p.y) / d * 200; } }
   // stay away from walls
-  fx += (G.w / 2 - p.x) * 0.08; fy += (G.h / 2 - p.y) * 0.08;
+  fx += (G.w / 2 - p.x) * 0.12; fy += (G.h / 2 - p.y) * 0.12;
   if (G.door) { fx = G.door.x - p.x; fy = G.door.y - 20 - p.y; }
   // unstick from obstacles: steer sideways when barely moving
   if (Math.hypot(p.vx, p.vy) < 40 && Math.hypot(fx, fy) > 50) { const tx = fx; fx = -fy; fy = tx; }
