@@ -1,0 +1,27 @@
+name: Release
+# Pushing a tag like v2.0 packages the game and publishes a GitHub release.
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package the game
+        run: |
+          mkdir -p out
+          cp index.html out/Last-Wick.html
+          (cd out && zip -q "Last-Wick-${GITHUB_REF_NAME}.zip" Last-Wick.html)
+          zip -qr "out/Last-Wick-${GITHUB_REF_NAME}-source.zip" src test template.html build.sh README.md
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Last Wick ${{ github.ref_name }}
+          body_path: RELEASE_NOTES.md
+          files: |
+            out/Last-Wick.html
+            out/Last-Wick-${{ github.ref_name }}.zip
+            out/Last-Wick-${{ github.ref_name }}-source.zip

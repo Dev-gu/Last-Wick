@@ -2,7 +2,7 @@
 
 **[▶ Play Last Wick in your browser](https://dev-gu.github.io/Last-Wick/)**
 
-(If that link isn't live yet, [this mirror](https://raw.githack.com/Dev-gu/Last-Wick/main/index.html) plays the same file straight from the repo.)
+To play offline, grab `Last-Wick.html` from the [latest release](https://github.com/Dev-gu/Last-Wick/releases/latest) and open it in any browser.
 
 A gothic, creepy-cute roguelike. You are a little wax candle lit by Gloam's last gravekeeper, carrying the last flame down through eight haunted places to put out Queen Ninefold.
 
@@ -29,7 +29,7 @@ Everything is drawn in code with bold-stroke vector art, and every sound and not
 Download `index.html` and open it in any modern browser. It works offline (fonts load from Google Fonts when online).
 
 ## Build from source
-`./build.sh` concatenates `src/*.js` into `template.html` and writes `dist/index.html`. Copy that to `index.html` at the repo root for GitHub Pages.
+`./build.sh` concatenates `src/*.js` into `template.html` and writes `dist/index.html`. Copy that to `index.html` at the repo root, then push it to the `gh-pages` branch to update the live site. Pushing a tag like `v2.1` builds a new release automatically.
 
 - `src/data.js`: characters, weapons, relics, enemies, bosses, chapters, story and shrine upgrades (all tuning lives here)
 - `src/art_*.js`: every creature, boss, prop and icon, drawn with canvas paths
