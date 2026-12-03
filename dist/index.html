@@ -2013,6 +2013,1071 @@ function bakeExtraDecals(biome, c, x, y, a, b) {
     else if (a < 0.24) { c.fillStyle = 'rgba(98,205,180,0.1)'; c.beginPath(); c.ellipse(x, y, 20 + b * 30, 10 + b * 10, 0, 0, TAU); c.fill(); }
   }
 }
+/* ---- art_v3.js ---- */
+
+/* =========================================================================
+   ART v3 — redrawn creatures from Chapter II onward.
+   Same house style as the player and the Chapter I dead: bold ink outlines,
+   chubby shapes, pale faces with hollow eyes and pinprick glints. v3 adds
+   soft form shading (light from the top left), glossy highlights and
+   glowing accents so every creature reads at a glance.
+   Unit space for enemies: r = 20 unless noted. Origin = body center.
+   ========================================================================= */
+
+// fill a shape, shade its lower-right crescent darker, then ink the outline
+function tone(c, path, base, dark, lw, ox, oy) {
+  path(); fs(c, base, 0);
+  if (!ART_FLASH && dark) {
+    c.save(); path(); c.clip();
+    c.translate(ox === undefined ? -3 : ox, oy === undefined ? -4 : oy);
+    path(); c.rect(-3000, -3000, 6000, 6000); c.fillStyle = dark; c.fill('evenodd');
+    c.restore();
+    // rim light: a thin lit edge along the top-left inside the silhouette
+    if (lw) {
+      const k = Math.max(1.2, lw * 0.45);
+      c.save(); path(); c.clip(); c.translate(k, k * 1.2); path();
+      c.strokeStyle = 'rgba(255,248,235,0.30)'; c.lineWidth = Math.max(1.4, lw * 0.5); c.stroke();
+      c.restore();
+    }
+  }
+  if (lw) { path(); fs(c, null, lw); }
+}
+function shine(c, x, y, rx, ry, rot, a) {
+  if (ART_FLASH) return;
+  c.globalAlpha = a || 0.5; ell(c, x, y, rx, ry, rot || -0.5); c.fillStyle = '#fff'; c.fill(); c.globalAlpha = 1;
+}
+function glow(c, x, y, r, col, a) {
+  if (ART_FLASH) return;
+  c.save(); c.globalCompositeOperation = 'lighter'; c.globalAlpha = a || 0.55;
+  const g = c.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, col); g.addColorStop(1, 'rgba(0,0,0,0)');
+  c.fillStyle = g; c.fillRect(x - r, y - r, r * 2, r * 2); c.restore();
+}
+function blush(c, x, y, rx, ry) { if (ART_FLASH) return; c.globalAlpha = 0.35; ell(c, x, y, rx, ry); c.fillStyle = P.rose; c.fill(); c.globalAlpha = 1; }
+// glowing eye: hollow socket with a lit pupil
+function litEye(c, x, y, rx, ry, col, on) {
+  hollowEye(c, x, y, rx, ry, null, false);
+  if (on === false) return;
+  circ(c, x + rx * 0.05, y + ry * 0.1, Math.max(1.4, rx * 0.42)); fs(c, col, 0);
+  glow(c, x, y, rx * 3, col, 0.5);
+  if (!ART_FLASH) { circ(c, x - rx * 0.12, y - ry * 0.12, Math.max(0.8, rx * 0.14)); c.fillStyle = '#fff'; c.fill(); }
+}
+function candleFlame(c, x, y, sz, t, seed) {
+  flameShape(c, x, y, sz, t, seed); fs(c, P.flame, Math.max(1.2, sz * 0.22));
+  flameShape(c, x, y + sz * 0.2, sz * 0.5, t, seed + 1); fs(c, P.flame2, 0);
+}
+function tear(c, x, y, len, col) {
+  c.beginPath(); c.moveTo(x - 1.6, y); c.quadraticCurveTo(x - 2.4, y + len * 0.7, x, y + len); c.quadraticCurveTo(x + 2.4, y + len * 0.7, x + 1.6, y); c.closePath(); fs(c, col || OUT, 0);
+}
+
+Object.assign(EnemyArt, {
+  // Rattlebones — a big-headed little skeleton that hops on stubby bones
+  rattle(c, r, t, e) {
+    const s = r / 18; c.save(); c.scale(s, s);
+    const clack = Math.abs(Math.sin(t * 9 + (e.seed || 0))) * 3;
+    // legs and arms
+    for (const sd of [-1, 1]) { line(c, sd * 5, 10, sd * 8, 21, OUT, 6); line(c, sd * 5, 10, sd * 8, 21, P.bone2, 3); ell(c, sd * 9, 21, 4, 2.5); fs(c, P.bone, 2.5); }
+    for (const sd of [-1, 1]) { line(c, sd * 8, 4, sd * 17, 10 + Math.sin(t * 9 + sd) * 3, OUT, 5.5); line(c, sd * 8, 4, sd * 17, 10 + Math.sin(t * 9 + sd) * 3, P.bone2, 2.5); }
+    // ribcage
+    tone(c, () => { c.beginPath(); c.moveTo(-9, 1); c.quadraticCurveTo(-11, 13, 0, 14); c.quadraticCurveTo(11, 13, 9, 1); c.closePath(); }, P.bone2, P.bone3, 3.5, -2, -2);
+    for (let i = 0; i < 3; i++) line(c, -7 + i * 0.5, 5 + i * 3, 7 - i * 0.5, 5 + i * 3, OUT, 1.8);
+    // jaw
+    tone(c, () => { rrect(c, -8, -3 + clack, 16, 7, 3); }, P.bone, P.bone2, 3.5, -1, -2);
+    for (let i = -2; i <= 2; i++) line(c, i * 3, -2 + clack, i * 3, 2 + clack, OUT, 1.5);
+    // cranium
+    tone(c, () => { c.beginPath(); c.arc(0, -10, 14, Math.PI * 0.85, Math.PI * 2.15); c.quadraticCurveTo(0, 2, -12, -2); c.closePath(); }, P.bone, P.bone2, 4, -3, -3);
+    shine(c, -6, -18, 4, 2.4);
+    line(c, 5, -23, 8, -17, OUT, 1.8); line(c, 8, -17, 6, -14, OUT, 1.8);
+    hollowEye(c, -5.5, -9, 4.4, 5, P.danger, false); hollowEye(c, 5.5, -9, 4.4, 5, P.danger, false);
+    glow(c, -5.5, -8, 7, P.danger, 0.3); glow(c, 5.5, -8, 7, P.danger, 0.3);
+    c.beginPath(); c.moveTo(0, -4); c.lineTo(-1.6, -1); c.lineTo(1.6, -1); c.closePath(); fs(c, OUT, 0);
+    c.restore();
+  },
+  // Skull Moth — velvet moth with skull-marked wings and a tiny bone face
+  skullmoth(c, r, t, e) {
+    const s = r / 16; c.save(); c.scale(s, s);
+    const f = Math.sin(t * 22 + e.seed);
+    for (const sd of [-1, 1]) {
+      c.save(); c.scale(sd, 1); c.rotate(f * 0.35);
+      tone(c, () => { c.beginPath(); c.moveTo(3, -3); c.bezierCurveTo(14, -24, 34, -20, 30, -6); c.quadraticCurveTo(26, 2, 4, 1); c.closePath(); }, P.violet, P.plum2, 3, -2, -3);
+      tone(c, () => { c.beginPath(); c.moveTo(3, 2); c.bezierCurveTo(18, 4, 24, 16, 14, 18); c.quadraticCurveTo(6, 16, 3, 4); c.closePath(); }, P.lilac, P.violet, 3, -2, -2);
+      // eye-spot
+      circ(c, 20, -11, 5); fs(c, P.bone, 2); circ(c, 20, -11, 2.4); fs(c, OUT, 0);
+      c.restore();
+    }
+    // fuzzy body
+    tone(c, () => { ell(c, 0, 4, 6, 11); }, '#5a4470', P.plum, 3, -1, -2);
+    for (let i = 0; i < 3; i++) line(c, -5, 4 + i * 4, 5, 4 + i * 4, P.plum, 1.5);
+    // antennae
+    for (const sd of [-1, 1]) { c.beginPath(); c.moveTo(sd * 3, -10); c.quadraticCurveTo(sd * 8, -20, sd * 11, -19); c.strokeStyle = OUT; c.lineWidth = 2; c.stroke(); for (let k = 0; k < 3; k++) line(c, sd * (6 + k * 2), -15 - k * 1.3, sd * (7 + k * 2), -12 - k * 1.3, OUT, 1.2); }
+    // skull face
+    tone(c, () => { circ(c, 0, -6, 7.5); }, P.bone, P.bone2, 3, -1.5, -2);
+    hollowEye(c, -2.8, -6.5, 2.4, 2.8); hollowEye(c, 2.8, -6.5, 2.4, 2.8);
+    line(c, -2, -1.2, 2, -1.2, OUT, 1.4);
+    c.restore();
+  },
+  // Marrow Spitter — a bone barnacle whose lamprey mouth swells before it fires
+  spitter(c, r, t, e) {
+    const s = r / 24; c.save(); c.scale(s, s);
+    const ch = e.charge || 0, pul = Math.sin(t * 3) * 1.2;
+    // feet / roots
+    for (let i = 0; i < 5; i++) { const a = Math.PI * (0.15 + i * 0.175); line(c, Math.cos(a) * 14, 10, Math.cos(a) * 26, 22, OUT, 6); line(c, Math.cos(a) * 14, 10, Math.cos(a) * 26, 22, P.bone3, 3); }
+    // mound
+    tone(c, () => { c.beginPath(); c.moveTo(-24, 16); c.bezierCurveTo(-28, -10, -14, -26, 0, -26 - pul); c.bezierCurveTo(14, -26, 28, -10, 24, 16); c.quadraticCurveTo(0, 22, -24, 16); c.closePath(); }, P.bone, P.bone2, 4, -4, -5);
+    // knobs
+    for (const [x, y, rr] of [[-16, 0, 4], [15, -4, 3.5], [-8, -18, 3], [12, 10, 3]]) { circ(c, x, y, rr); fs(c, P.bone2, 2.5); }
+    shine(c, -10, -16, 5, 2.6);
+    // lamprey mouth
+    const mr = 9 + ch * 4;
+    circ(c, 0, -2, mr + 3); fs(c, '#7d3a4a', 3);
+    circ(c, 0, -2, mr); fs(c, ch > 0 ? P.crimson : P.blood, 0);
+    for (let i = 0; i < 10; i++) { const a = i / 10 * TAU + t; c.beginPath(); c.moveTo(Math.cos(a) * mr, -2 + Math.sin(a) * mr); c.lineTo(Math.cos(a + 0.18) * (mr - 4), -2 + Math.sin(a + 0.18) * (mr - 4)); c.lineTo(Math.cos(a + 0.36) * mr, -2 + Math.sin(a + 0.36) * mr); fs(c, P.bone, 0); }
+    circ(c, 0, -2, mr * 0.45); fs(c, OUT, 0);
+    if (ch > 0) glow(c, 0, -2, 14 + ch * 14, P.danger, 0.4 + ch * 0.4);
+    // little eyes around the rim
+    for (const [x, y] of [[-12, -14], [12, -14], [-17, -4]]) hollowEye(c, x, y, 2.4, 2.8, P.danger, false);
+    c.restore();
+  },
+  // Ossuary Warden — a coffin-shield knight with a lantern-lit visor
+  warden(c, r, t, e) {
+    const s = r / 30; c.save(); c.scale(s, s);
+    const br = Math.sin(t * 2 + e.seed) * 1.2;
+    // legs
+    for (const sd of [-1, 1]) { rrect(c, sd * 10 - 5, 20, 10, 12, 3); fs(c, '#3b3a48', 3.5); }
+    // body armor
+    tone(c, () => { c.beginPath(); c.moveTo(-20, -6); c.quadraticCurveTo(-24, 22, -14, 26); c.lineTo(14, 26); c.quadraticCurveTo(24, 22, 20, -6); c.closePath(); }, '#6b6f80', '#474a59', 4, -4, -4);
+    line(c, -16, 8, 16, 8, '#474a59', 3); line(c, 0, -4, 0, 24, '#474a59', 3);
+    // helm
+    tone(c, () => { c.beginPath(); c.moveTo(-16, -6 + br); c.lineTo(-16, -26 + br); c.quadraticCurveTo(0, -42 + br, 16, -26 + br); c.lineTo(16, -6 + br); c.closePath(); }, '#8a8ea0', '#5a5d6e', 4, -3, -4);
+    shine(c, -8, -30 + br, 4, 2.4);
+    // plume
+    c.beginPath(); c.moveTo(0, -36 + br); c.bezierCurveTo(6, -50, 22, -48, 26, -38 + Math.sin(t * 4) * 2); c.bezierCurveTo(16, -42, 8, -38, 4, -34 + br); c.closePath(); fs(c, P.crimson, 3);
+    // visor slit with glowing eyes
+    rrect(c, -12, -22 + br, 24, 7, 3); fs(c, OUT, 0);
+    const lx = Math.cos(e.look || 0) * 2;
+    circ(c, -5 + lx, -18.5 + br, 2.2); fs(c, P.flame2, 0); circ(c, 5 + lx, -18.5 + br, 2.2); fs(c, P.flame2, 0);
+    glow(c, lx, -18.5 + br, 16, P.flame, 0.5);
+    for (let i = -1; i <= 1; i++) line(c, i * 6, -12 + br, i * 6, -8 + br, OUT, 2);
+    // coffin shield
+    c.save(); c.translate(-20, 6);
+    tone(c, () => { c.beginPath(); c.moveTo(-6, -22); c.lineTo(8, -22); c.lineTo(13, -6); c.lineTo(8, 24); c.lineTo(-6, 24); c.lineTo(-11, -6); c.closePath(); }, '#7a5236', '#553722', 4, -3, -3);
+    line(c, 1, -16, 1, 18, '#553722', 2.5);
+    circ(c, 1, -2, 6); fs(c, P.bone, 2.5); hollowEye(c, -1, -3, 1.6, 2, null, false); hollowEye(c, 3, -3, 1.6, 2, null, false);
+    c.restore();
+    c.restore();
+  },
+  // Drownling — a soaked ghost-child with wet hair over its face and one eye peeking
+  drown(c, r, t, e) {
+    const s = r / 20; c.save(); c.scale(s, s);
+    const sw = Math.sin(t * 5 + e.seed) * 2;
+    // body
+    tone(c, () => { c.beginPath(); c.moveTo(-13, -8); c.quadraticCurveTo(-16, 10, -14, 18); c.lineTo(-8 + sw, 14); c.lineTo(-3 + sw, 20); c.lineTo(3 + sw, 14); c.lineTo(9 + sw, 20); c.lineTo(14, 16); c.quadraticCurveTo(16, 8, 13, -8); c.closePath(); }, '#7aa7b6', '#527f8f', 4, -3, -3);
+    // face
+    tone(c, () => { circ(c, 0, -10, 13); }, '#cfe6ea', '#9ec2cb', 4, -2, -3);
+    hollowEye(c, -5, -9, 3.6, 4.6, P.soul, true);
+    blush(c, 6, -4, 3, 1.6);
+    ell(c, 2, -2, 2.4, 3); fs(c, OUT, 0);
+    // wet hair
+    c.fillStyle = '#163038';
+    c.beginPath(); c.moveTo(-14, -12); c.bezierCurveTo(-14, -28, 14, -28, 14, -12);
+    c.quadraticCurveTo(13, 6 + sw * 0.5, 10, 14); c.lineTo(7, 6); c.quadraticCurveTo(4, -6, 1, -10); c.quadraticCurveTo(-1, -14, -2, -16); c.quadraticCurveTo(-8, -16, -12, -12);
+    c.quadraticCurveTo(-15, 0, -13, 8); c.closePath(); fs(c, '#163038', 3.5);
+    if (!ART_FLASH) { c.strokeStyle = '#2d5866'; c.lineWidth = 1.6; for (let i = 0; i < 3; i++) { c.beginPath(); c.moveTo(4 + i * 3, -20); c.quadraticCurveTo(8 + i * 2, -4, 7 + i * 2, 8); c.stroke(); } }
+    // seaweed and drips
+    c.beginPath(); c.moveTo(-10, 4); c.quadraticCurveTo(-18, 10 + sw, -12, 18); c.strokeStyle = P.moss; c.lineWidth = 3; c.stroke();
+    tear(c, -11, 16 + ((t * 0.8 + e.seed) % 1) * 6, 4, '#9fd7e6');
+    c.restore();
+  },
+  // Mother Leech — a glossy ringed slug; its whole front is a round toothed mouth with two beady eyes
+  leech(c, r, t, e) {
+    const s = r / 18; c.save(); c.scale(s, s);
+    const w = Math.sin(t * 7 + e.seed), sq = 1 + w * 0.05;
+    c.save(); c.scale(sq, 1 / sq);
+    const body = () => { c.beginPath(); c.moveTo(-24, 2 + w * 2); c.bezierCurveTo(-24, -10, -6, -16, 8, -13); c.bezierCurveTo(20, -10, 22, 10, 10, 13); c.bezierCurveTo(-6, 16, -24, 12, -24, 2 + w * 2); c.closePath(); };
+    tone(c, body, '#5e3870', '#3a2046', 3.6, -2, -3);
+    // pale belly stripe
+    if (!ART_FLASH) { c.save(); body(); c.clip(); ell(c, -4, 12, 22, 5); c.fillStyle = '#9c6aa8'; c.fill(); c.restore(); }
+    // ring segments
+    for (let i = 0; i < 4; i++) { c.beginPath(); c.arc(-18 + i * 7, w * (1 - i / 4), 11, -1.15, 1.15); c.strokeStyle = '#3a2046'; c.lineWidth = 2; c.stroke(); }
+    // dorsal spots
+    for (let i = 0; i < 3; i++) { ell(c, -16 + i * 7, -7 + w * 0.5, 2, 1.4); fs(c, P.bile, 0); }
+    shine(c, -8, -10, 8, 2.2, -0.12, 0.45);
+    // mouth disc
+    tone(c, () => { circ(c, 15, 1, 8.5); }, '#e07a8f', '#b3546a', 3, -1, -1.5);
+    circ(c, 15, 1, 4.6); fs(c, OUT, 0);
+    for (let i = 0; i < 9; i++) { const a = i / 9 * TAU + t * 0.8; c.beginPath(); c.moveTo(15 + Math.cos(a - 0.2) * 4.6, 1 + Math.sin(a - 0.2) * 4.6); c.lineTo(15 + Math.cos(a) * 7.2, 1 + Math.sin(a) * 7.2); c.lineTo(15 + Math.cos(a + 0.2) * 4.6, 1 + Math.sin(a + 0.2) * 4.6); fs(c, P.bone, 0); }
+    // eyes on little stalks
+    for (const [x, y] of [[8, -11], [13, -12]]) { line(c, x - 1, y + 4, x, y, OUT, 2.4); circ(c, x, y, 2.8); fs(c, P.bone, 1.8); circ(c, x + 0.4, y + 0.3, 1.3); fs(c, OUT, 0); }
+    c.restore();
+    c.restore();
+  },
+  minileech(c, r, t, e) { EnemyArt.leech(c, r, t, e); },
+  // Weeping Nun — habit and wimple, eyes sewn shut, bleeding tears, rosary
+  nun(c, r, t, e) {
+    const s = r / 22; c.save(); c.scale(s, s);
+    const sw = Math.sin(t * 2.5 + e.seed) * 1.5;
+    // habit
+    tone(c, () => { raggedRobe(c, 11, 18, -8, 24, 8, t, sw); }, '#2a2233', '#17111e', 4, -3, -3);
+    // scapular
+    c.beginPath(); c.moveTo(-6, -4); c.lineTo(6, -4); c.lineTo(5 + sw, 20); c.lineTo(-5 + sw, 20); c.closePath(); fs(c, '#3b3047', 2.5);
+    // hands in prayer
+    c.beginPath(); c.moveTo(-3, 6); c.quadraticCurveTo(0, -4, 3, 6); c.quadraticCurveTo(0, 10, -3, 6); c.closePath(); fs(c, P.skin, 2.5);
+    // rosary
+    for (let i = 0; i < 6; i++) { circ(c, -4 + i * 1.8 + sw * 0.3, 10 + Math.sin(i / 5 * Math.PI) * 6, 1.3); fs(c, P.crimson, 0); }
+    line(c, 1 + sw * 0.3, 17, 1 + sw * 0.3, 22, P.gold, 1.8); line(c, -1 + sw * 0.3, 19, 3 + sw * 0.3, 19, P.gold, 1.8);
+    // veil
+    tone(c, () => { c.beginPath(); c.moveTo(-15, 4); c.bezierCurveTo(-18, -30, 18, -30, 15, 4); c.quadraticCurveTo(10, -2, 0, -2); c.quadraticCurveTo(-10, -2, -15, 4); c.closePath(); }, '#2a2233', '#17111e', 4, -2, -3);
+    // wimple + face
+    tone(c, () => { ell(c, 0, -12, 13, 13.5); }, P.bone, P.bone2, 3.5, -2, -2);
+    tone(c, () => { ell(c, 0, -11.5, 9.5, 10); }, P.skin, P.skin2, 2.5, -1, -2);
+    shine(c, -4, -18, 2.6, 1.4);
+    // stitched eyes
+    for (const sd of [-1, 1]) { c.beginPath(); c.moveTo(sd * 4.4 - 3, -13); c.quadraticCurveTo(sd * 4.4, -11, sd * 4.4 + 3, -13); c.strokeStyle = OUT; c.lineWidth = 2; c.stroke(); for (let k = -1; k <= 1; k++) line(c, sd * 4.4 + k * 2, -14.6, sd * 4.4 + k * 2, -10.6, OUT, 1.2); }
+    tear(c, -4.4, -11.4, 8 + Math.sin(t * 2 + e.seed) * 1.5, P.crimson); tear(c, 4.4, -11.4, 6, P.crimson);
+    ell(c, 0, -5.4, 1.8, 1.4); fs(c, OUT, 0);
+    blush(c, -7, -7, 2.2, 1.2); blush(c, 7, -7, 2.2, 1.2);
+    c.restore();
+  },
+  // Bloat — a stitched balloon belly with a tiny face; swells and glows before it bursts
+  bloat(c, r, t, e) {
+    const s = r / 26; c.save(); c.scale(s, s);
+    const fu = e.fuse > 0 ? 1 - e.fuse / 0.85 : 0, sw = 1 + Math.sin(t * (fu ? 30 : 3) + e.seed) * (0.03 + fu * 0.05) + fu * 0.12;
+    c.save(); c.scale(sw, sw);
+    // stubby legs
+    for (const sd of [-1, 1]) { ell(c, sd * 10, 24, 6, 4); fs(c, '#6a8a3e', 3); }
+    tone(c, () => { blobPath(c, 25, 40, 0.04, t * 0.8, 0.95); }, fu > 0.5 && Math.floor(t * 16) % 2 ? '#e86a7a' : '#a3b85a', '#6f8a3a', 4.5, -5, -6);
+    // veins
+    if (!ART_FLASH) { c.strokeStyle = '#7d3a4a'; c.lineWidth = 1.8; c.globalAlpha = 0.6; for (let i = 0; i < 4; i++) { const a = i * 1.6 + 0.4; c.beginPath(); c.moveTo(Math.cos(a) * 8, Math.sin(a) * 8); c.quadraticCurveTo(Math.cos(a + 0.4) * 16, Math.sin(a + 0.4) * 16, Math.cos(a + 0.2) * 22, Math.sin(a + 0.2) * 22); c.stroke(); } c.globalAlpha = 1; }
+    shine(c, -10, -12, 8, 4.5);
+    // stitches across the belly
+    c.beginPath(); c.moveTo(-14, 8); c.quadraticCurveTo(0, 16, 14, 8); c.strokeStyle = OUT; c.lineWidth = 2; c.stroke();
+    for (let i = 0; i < 6; i++) { const x = -12 + i * 4.8, y = 8 + Math.sin((i + 0.5) / 6 * Math.PI) * 4; line(c, x, y - 3, x + 1, y + 3, OUT, 1.6); }
+    // tiny head
+    tone(c, () => { circ(c, 0, -22, 8.5); }, '#c7d68a', '#93a85a', 3.5, -1.5, -2);
+    hollowEye(c, -3, -23, 2.2, 2.8); hollowEye(c, 3, -23, 2.2, 2.8);
+    ell(c, 0, -18.5, 1.8, 1.3 + fu * 2); fs(c, OUT, 0);
+    if (fu > 0) glow(c, 0, 0, 40, P.danger, fu * 0.7);
+    c.restore();
+    c.restore();
+  },
+  // Choirling — a choir child in a ruff collar, mouth open in a hymn
+  choirling(c, r, t, e) {
+    const s = r / 19; c.save(); c.scale(s, s);
+    const ch = e.charge || 0, bob = Math.sin(t * 4 + e.seed) * 1;
+    tone(c, () => { raggedRobe(c, 8, 14, 0, 20, 6, t, 0); }, P.crimson, P.blood, 3.5, -2, -2);
+    // ruff
+    c.beginPath(); for (let i = 0; i <= 12; i++) { const a = Math.PI + i / 12 * Math.PI, rr = i % 2 ? 13 : 11; c.lineTo(Math.cos(a) * rr * 1.1, 2 + Math.sin(-a) * -rr * 0.3); } c.closePath();
+    ell(c, 0, 1, 13, 4.5); fs(c, P.bone, 3);
+    for (let i = -3; i <= 3; i++) line(c, i * 3.4, -2, i * 3.6, 4, P.bone2, 1.2);
+    // hymn book
+    rrect(c, -6, 8, 12, 7, 1.5); fs(c, '#3a2a1c', 2.5); line(c, 0, 8, 0, 15, P.gold, 1.4);
+    // head
+    tone(c, () => { circ(c, 0, -9 + bob, 11); }, P.ghost, P.ghost2, 3.5, -2, -3);
+    shine(c, -5, -15 + bob, 3, 1.8);
+    hollowEye(c, -4, -10 + bob, 3, 3.8); hollowEye(c, 4, -10 + bob, 3, 3.8);
+    ell(c, 0, -2.6 + bob, 2.6 + ch * 1.4, 3 + ch * 2.4); fs(c, OUT, 0);
+    blush(c, -7, -5 + bob, 2.4, 1.4); blush(c, 7, -5 + bob, 2.4, 1.4);
+    // floating note
+    c.save(); c.translate(10 + Math.sin(t * 2) * 2, -22 - ((t * 0.6 + e.seed) % 1) * 6);
+    if (ch > 0) glow(c, 0, 0, 12, P.rose, 0.6);
+    ell(c, 0, 0, 3, 2.3, -0.4); fs(c, ch > 0 ? P.rose : P.bone, 1.6); line(c, 2.6, -0.5, 2.6, -9, OUT, 1.6);
+    c.restore();
+    c.restore();
+  },
+  // Stitched Doll — yarn pigtails, one button eye, a patched pinafore
+  doll(c, r, t, e) {
+    const s = r / 18; c.save(); c.scale(s, s);
+    const ch = e.charge || 0, sw = Math.sin(t * 6) * 1.5;
+    for (const sd of [-1, 1]) { line(c, sd * 5, 10, sd * 6, 19, OUT, 5); line(c, sd * 5, 10, sd * 6, 19, P.bone, 2.5); ell(c, sd * 6, 20, 3.4, 2); fs(c, OUT, 0); }
+    tone(c, () => { raggedRobe(c, 7, 12, -2, 14, 5, t, sw); }, '#7a3a5a', '#552540', 3.5, -2, -2);
+    rrect(c, -4, 2, 6, 5, 1); fs(c, '#c9a36a', 1.6); line(c, -3, 4.5, 1, 4.5, OUT, 1);
+    // arms
+    for (const sd of [-1, 1]) { line(c, sd * 7, 0, sd * 13, 7 + sw * sd, OUT, 5); line(c, sd * 7, 0, sd * 13, 7 + sw * sd, P.bone, 2.5); }
+    // pigtails
+    for (const sd of [-1, 1]) { c.beginPath(); c.moveTo(sd * 10, -16); c.quadraticCurveTo(sd * 20, -12 + sw, sd * 17, -2); c.strokeStyle = OUT; c.lineWidth = 6; c.stroke(); c.strokeStyle = '#3a1a26'; c.lineWidth = 3; c.stroke(); circ(c, sd * 11, -16, 2.4); fs(c, P.crimson, 1.6); }
+    // head
+    tone(c, () => { circ(c, 0, -10, 11); }, P.bone, P.bone2, 3.5, -2, -3);
+    c.beginPath(); c.arc(0, -10, 11, Math.PI * 1.05, Math.PI * 1.95); c.lineTo(5, -15); c.lineTo(0, -12); c.lineTo(-5, -15); c.closePath(); fs(c, '#3a1a26', 3);
+    // button eye + X eye
+    circ(c, -4.4, -9, 3.4); fs(c, ch > 0 ? P.danger : '#2b2b45', 2); for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { circ(c, -4.4 + dx, -9 + dy, 0.6); fs(c, P.bone, 0); }
+    line(c, 2.6, -11, 6.4, -7, OUT, 2); line(c, 6.4, -11, 2.6, -7, OUT, 2);
+    if (ch > 0) glow(c, -4.4, -9, 10, P.danger, 0.6);
+    stitchMouth(c, 0, -3.6, 4.6, 4, 1.4);
+    blush(c, 7, -5, 2.4, 1.4);
+    c.restore();
+  },
+  // Crawler — a pale spider-thing wearing a human face; it scuttles, then lunges
+  crawler(c, r, t, e) {
+    const s = r / 24; c.save(); c.scale(s, s);
+    const g = t * (e.lunging ? 26 : 10) + e.seed;
+    // legs fan out to both sides: far side first (darker), near side last
+    for (const sd of [-1, 1]) for (let k = 0; k < 3; k++) {
+      const ph = Math.sin(g + k * 2.1 + (sd > 0 ? 1 : 0)) * 5, ax = -10 + k * 7, ay = -2;
+      const kx = ax + sd * (14 + k * 3) + (k - 1) * 6, ky = -24 + Math.abs(ph) * 0.6, fx = ax + sd * (26 + k * 4) + (k - 1) * 10 + ph, fy = 16;
+      const col = (k + (sd > 0 ? 1 : 0)) % 2 ? '#b8adc8' : '#9a8fae';
+      c.beginPath(); c.moveTo(ax, ay); c.lineTo(kx, ky); c.lineTo(fx, fy);
+      c.lineJoin = 'round'; c.strokeStyle = OUT; c.lineWidth = 7; c.stroke(); c.strokeStyle = col; c.lineWidth = 3.4; c.stroke();
+      circ(c, kx, ky, 3); fs(c, col, 2.2);
+    }
+    // abdomen
+    tone(c, () => { ell(c, -10, 0, 16, 12); }, '#c8bed6', '#9286a6', 4, -3, -3);
+    for (let i = 0; i < 3; i++) { c.beginPath(); c.arc(-10, 0, 6 + i * 4, -0.9, 0.9); c.strokeStyle = '#9286a6'; c.lineWidth = 1.6; c.stroke(); }
+    for (let i = 0; i < 3; i++) { circ(c, -18 + i * 6, -10 + Math.abs(i - 1) * 1.5, 2.6); fs(c, P.crimson, 1.8); }
+    shine(c, -15, -7, 5, 2.4);
+    // face
+    tone(c, () => { ell(c, 10, -2, 13, 14); }, P.skin, P.skin2, 4, -2, -3);
+    // stringy hair
+    c.beginPath(); c.moveTo(-1, -8); c.bezierCurveTo(0, -20, 20, -20, 22, -8); c.quadraticCurveTo(18, -12, 14, -10); c.quadraticCurveTo(8, -14, 4, -10); c.quadraticCurveTo(2, -4, -1, -8); c.closePath(); fs(c, '#1e1626', 2);
+    hollowEye(c, 6, -3, 3.4, 4.6); hollowEye(c, 15, -3, 3.4, 4.6);
+    if (e.lunging) { ell(c, 10.5, 7, 6, 5); fs(c, P.blood, 2); for (let i = -1; i <= 1; i++) { c.beginPath(); c.moveTo(10.5 + i * 3 - 1.2, 2.6); c.lineTo(10.5 + i * 3, 5.6); c.lineTo(10.5 + i * 3 + 1.2, 2.6); fs(c, P.bone, 0); } }
+    else { c.beginPath(); c.moveTo(6, 6); c.quadraticCurveTo(10.5, 9.5, 15, 6); c.strokeStyle = OUT; c.lineWidth = 2; c.stroke(); }
+    blush(c, 2.5, 3, 2.4, 1.4); blush(c, 18.5, 3, 2.4, 1.4);
+    c.restore();
+  },
+  // Pincushion — a sad velvet tomato, tufted with buttons and bristling with pins
+  pincush(c, r, t, e) {
+    const s = r / 22; c.save(); c.scale(s, s);
+    const sp = t * 0.6, cols = [P.gold, P.soul, P.bone, P.bile, P.lilac];
+    for (let i = 0; i < 9; i++) { const a = sp + i / 9 * TAU, x1 = Math.cos(a) * 16, y1 = Math.sin(a) * 14, x2 = Math.cos(a) * 30, y2 = Math.sin(a) * 28; line(c, x1, y1, x2, y2, OUT, 3.2); line(c, x1, y1, x2, y2, '#d8d8e0', 1.4); circ(c, x2, y2, 3.2); fs(c, cols[i % 5], 2); }
+    tone(c, () => { blobPath(c, 20, 32, 0.03, t, 0.92); }, P.crimson, P.blood, 4, -4, -4);
+    // tufting dimples
+    for (const [x, y] of [[-12, -8], [12, -8], [-13, 9], [13, 9]]) { circ(c, x, y, 2); fs(c, P.blood, 0); circ(c, x - 0.5, y - 0.5, 1); fs(c, '#e04a5e', 0); }
+    // leafy cap
+    c.beginPath(); for (let i = 0; i < 5; i++) { const a = -Math.PI / 2 + (i - 2) * 0.5; c.lineTo(Math.cos(a) * 10, -16 + Math.sin(a) * 7); c.lineTo(Math.cos(a + 0.25) * 4, -16); } c.closePath(); fs(c, P.moss, 2.5);
+    line(c, 0, -18, 1, -24, OUT, 2.4);
+    shine(c, -9, -9, 5, 3);
+    hollowEye(c, -6, 0, 3.8, 4.6); hollowEye(c, 6, 0, 3.8, 4.6);
+    c.beginPath(); c.moveTo(-4, 10); c.quadraticCurveTo(0, 7, 4, 10); c.strokeStyle = OUT; c.lineWidth = 2; c.stroke();
+    tear(c, -7, 4.5, 6, '#9fd7e6');
+    blush(c, -11, 6, 2.6, 1.4); blush(c, 11, 6, 2.6, 1.4);
+    c.restore();
+  },
+  // Wraithling — a tattered wraith with a long porcelain mask and a thorn crown
+  wraithling(c, r, t, e) {
+    const s = r / 22; c.save(); c.scale(s, s);
+    const sw = Math.sin(t * 4) * 3;
+    // tail wisps
+    tone(c, () => { c.beginPath(); c.moveTo(-14, -6); c.bezierCurveTo(-20, 10, -12, 18, -6 + sw, 28); c.lineTo(-2 + sw, 18); c.lineTo(4 + sw, 30); c.lineTo(6 + sw, 18); c.lineTo(12 + sw, 24); c.bezierCurveTo(14, 12, 20, 6, 14, -6); c.closePath(); }, '#2a1f38', '#170f22', 4, -2, -3);
+    for (const sd of [-1, 1]) { c.beginPath(); c.moveTo(sd * 12, -2); c.quadraticCurveTo(sd * 24, 4 + sw * sd, sd * 22, 14); c.strokeStyle = OUT; c.lineWidth = 5; c.stroke(); c.strokeStyle = '#2a1f38'; c.lineWidth = 2.5; c.stroke(); for (let k = 0; k < 3; k++) line(c, sd * 22, 14, sd * (20 + k * 3), 19, OUT, 1.6); }
+    // hood
+    tone(c, () => { c.beginPath(); c.moveTo(-15, 2); c.bezierCurveTo(-17, -28, 17, -28, 15, 2); c.closePath(); }, '#2a1f38', '#170f22', 4, -2, -3);
+    // mask
+    tone(c, () => { c.beginPath(); c.moveTo(-8, -18); c.quadraticCurveTo(0, -24, 8, -18); c.quadraticCurveTo(9, -4, 0, 4); c.quadraticCurveTo(-9, -4, -8, -18); c.closePath(); }, P.bone, P.bone2, 3, -1.5, -2);
+    litEye(c, -3.4, -12, 2.6, 3.6, '#c68bff', e.phase !== 'out'); litEye(c, 3.4, -12, 2.6, 3.6, '#c68bff', e.phase !== 'out');
+    line(c, -2, -3, 2, -3, OUT, 1.4);
+    // thorn crown
+    c.strokeStyle = P.crimson; c.lineWidth = 2.2; c.beginPath(); c.ellipse(0, -21, 11, 3, 0, 0, TAU); c.stroke();
+    for (let i = 0; i < 7; i++) { const a = i / 7 * TAU + t * 0.5; const x = Math.cos(a) * 11, y = -21 + Math.sin(a) * 3; line(c, x, y, x * 1.2, y - 5, P.crimson, 1.8); }
+    c.restore();
+  },
+  // Thornhound — a starved bramble dog with a bone snout
+  hound(c, r, t, e) {
+    const s = r / 18; c.save(); c.scale(s, s);
+    const run = Math.sin(t * 18 + e.seed);
+    // legs
+    for (const [x, ph] of [[-12, 0], [-6, Math.PI], [8, 0.6], [13, Math.PI + 0.6]]) { const a = Math.sin(t * 18 + e.seed + ph) * 0.6; line(c, x, 4, x + Math.sin(a) * 8, 16, OUT, 5.5); line(c, x, 4, x + Math.sin(a) * 8, 16, '#4a3434', 2.6); }
+    // tail
+    c.beginPath(); c.moveTo(-16, -2); c.quadraticCurveTo(-26, -10 - run * 3, -28, -2); c.strokeStyle = OUT; c.lineWidth = 5; c.stroke(); c.strokeStyle = '#3b2c2c'; c.lineWidth = 2.4; c.stroke();
+    // body
+    tone(c, () => { c.beginPath(); c.moveTo(-18, 0); c.bezierCurveTo(-18, -10, 10, -12, 14, -4); c.quadraticCurveTo(14, 6, 4, 6); c.lineTo(-14, 6); c.quadraticCurveTo(-19, 4, -18, 0); c.closePath(); }, '#4a3434', '#2c1e1e', 3.5, -2, -2);
+    // ribs
+    for (let i = 0; i < 3; i++) line(c, -6 + i * 4, -6, -7 + i * 4, 3, '#2c1e1e', 1.6);
+    // thorns along the back
+    for (let i = 0; i < 6; i++) { const x = -16 + i * 5, y = -8 + Math.abs(i - 2.5) * 0.8; c.beginPath(); c.moveTo(x - 2, y + 1); c.lineTo(x + 1, y - 7); c.lineTo(x + 2.6, y + 1); fs(c, P.crimson, 1.6); }
+    // skull head
+    c.save(); c.translate(16, -6 + run * 0.6);
+    tone(c, () => { c.beginPath(); c.moveTo(-6, -6); c.quadraticCurveTo(2, -10, 8, -4); c.lineTo(14, 0); c.quadraticCurveTo(14, 4, 8, 5); c.lineTo(-4, 6); c.quadraticCurveTo(-8, 2, -6, -6); c.closePath(); }, P.bone, P.bone2, 3, -1, -2);
+    c.beginPath(); c.moveTo(-4, -6); c.lineTo(-6, -12); c.lineTo(0, -7); fs(c, P.bone2, 2);
+    litEye(c, 2, -2, 2.6, 2.6, P.danger);
+    for (let i = 0; i < 3; i++) { c.beginPath(); c.moveTo(5 + i * 3, 3); c.lineTo(6 + i * 3, 6); c.lineTo(7 + i * 3, 3); fs(c, P.bone, 0); }
+    c.beginPath(); c.moveTo(8, 5); c.quadraticCurveTo(10, 10 + run, 6, 12); c.strokeStyle = P.crimson; c.lineWidth = 2; c.stroke();
+    c.restore();
+    c.restore();
+  },
+  // Hollow Herald — a faceless hooded summoner holding a soul lantern
+  herald(c, r, t, e) {
+    const s = r / 26; c.save(); c.scale(s, s);
+    const ch = e.charge || 0, sw = Math.sin(t * 2 + e.seed) * 2;
+    tone(c, () => { raggedRobe(c, 12, 20, -10, 28, 8, t, sw); }, '#33284a', '#1d1630', 4, -3, -3);
+    tone(c, () => { c.beginPath(); c.moveTo(-15, 0); c.bezierCurveTo(-18, -38, 18, -38, 15, 0); c.quadraticCurveTo(0, 6, -15, 0); c.closePath(); }, '#3d3058', '#231a38', 4, -2, -3);
+    ell(c, 0, -14, 9.5, 12); fs(c, OUT, 0);
+    litEye(c, -3.4, -15, 2.4, 3, P.soul); litEye(c, 3.4, -15, 2.4, 3, P.soul);
+    // gold trim
+    c.beginPath(); c.moveTo(-14, -2); c.quadraticCurveTo(0, 4, 14, -2); c.strokeStyle = P.gold2; c.lineWidth = 2.5; c.stroke();
+    // staff + lantern
+    line(c, 18, -30, 18, 30, OUT, 6); line(c, 18, -30, 18, 30, P.rust, 3);
+    c.save(); c.translate(18, -30 + Math.sin(t * 3) * 1.5);
+    line(c, 0, 0, 0, 4, OUT, 2);
+    rrect(c, -6, 4, 12, 14, 3); fs(c, '#2b2b3a', 3);
+    rrect(c, -4, 6.5, 8, 9, 2); fs(c, ch > 0 ? '#ffffff' : P.soul, 0);
+    glow(c, 0, 11, 22 + ch * 20, P.soul, 0.55 + ch * 0.4);
+    c.restore();
+    // hand
+    circ(c, 16, 2, 3.4); fs(c, P.skin2, 2.4);
+    c.restore();
+  },
+  // Gutter Gargoyle — mossy stone imp with bat wings and a toothy grin
+  gargoyle(c, r, t, e) {
+    const s = r / 20; c.save(); c.scale(s, s);
+    const f = Math.sin(t * 10 + e.seed) * (e.state === 'hop' ? 0.6 : 0.15);
+    for (const sd of [-1, 1]) { c.save(); c.scale(sd, 1); c.rotate(-f); tone(c, () => { c.beginPath(); c.moveTo(8, -6); c.quadraticCurveTo(22, -30, 34, -22); c.lineTo(28, -14); c.lineTo(34, -8); c.lineTo(26, -4); c.lineTo(28, 4); c.quadraticCurveTo(16, 0, 10, 4); c.closePath(); }, '#5a5668', '#3c3948', 3, -2, -2); line(c, 12, -2, 30, -20, '#3c3948', 1.6); c.restore(); }
+    for (const sd of [-1, 1]) { ell(c, sd * 8, 17, 6, 4); fs(c, '#6a6676', 3); for (let k = -1; k <= 1; k++) line(c, sd * 8 + k * 3, 19, sd * 8 + k * 3.4, 22, OUT, 1.6); }
+    tone(c, () => { ell(c, 0, 6, 15, 13); }, '#7a7686', '#545060', 3.5, -3, -3);
+    // horns
+    for (const sd of [-1, 1]) { c.beginPath(); c.moveTo(sd * 7, -14); c.quadraticCurveTo(sd * 18, -22, sd * 14, -31); c.quadraticCurveTo(sd * 10, -22, sd * 2, -16); c.closePath(); fs(c, P.bone2, 2.5); }
+    tone(c, () => { ell(c, 0, -7, 14, 12); }, '#8c889a', '#625e70', 3.5, -2, -3);
+    shine(c, -6, -14, 4, 2.2);
+    litEye(c, -5, -8, 3.4, 3.6, P.danger); litEye(c, 5, -8, 3.4, 3.6, P.danger);
+    // grin
+    c.beginPath(); c.moveTo(-8, -1); c.quadraticCurveTo(0, 6, 8, -1); c.closePath(); fs(c, OUT, 0);
+    for (let i = -2; i <= 2; i++) { c.beginPath(); c.moveTo(i * 3 - 1.2, -0.6); c.lineTo(i * 3, 2.2); c.lineTo(i * 3 + 1.2, -0.6); fs(c, P.bone, 0); }
+    // moss + cracks
+    if (!ART_FLASH) { c.globalAlpha = 0.8; ell(c, 8, 12, 5, 2.6); c.fillStyle = P.moss; c.fill(); ell(c, -10, -15, 4, 2); c.fill(); c.globalAlpha = 1; }
+    line(c, -12, 6, -7, 11, '#4e4a58', 1.6); line(c, -7, 11, -8, 15, '#4e4a58', 1.6);
+    c.restore();
+  },
+  // Lantern Angler — a drowned fish with a glowing lure and needle teeth
+  angler(c, r, t, e) {
+    const s = r / 22; c.save(); c.scale(s, s);
+    const sw = Math.sin(t * 4 + e.seed) * 4, ch = e.charge || 0;
+    tone(c, () => { c.beginPath(); c.moveTo(-16, 0); c.lineTo(-32, -12 + sw); c.quadraticCurveTo(-27, 0, -32, 12 + sw); c.closePath(); }, '#2e4a55', '#1c323b', 3, -1, -2);
+    for (const y of [-12, 12]) { c.beginPath(); c.moveTo(-4, y * 0.8); c.lineTo(-10, y * 1.5); c.lineTo(2, y * 1.05); fs(c, '#2e4a55', 2.5); }
+    tone(c, () => { c.beginPath(); c.moveTo(-18, 0); c.bezierCurveTo(-18, -18, 14, -20, 22, -6); c.lineTo(24, 4); c.bezierCurveTo(14, 18, -18, 16, -18, 0); c.closePath(); }, '#3e6470', '#294852', 4, -3, -4);
+    if (!ART_FLASH) { c.globalAlpha = 0.5; ell(c, -2, 8, 13, 5); c.fillStyle = '#a9d3dc'; c.fill(); c.globalAlpha = 1; }
+    for (let i = 0; i < 3; i++) { circ(c, -10 + i * 6, -6 + (i % 2) * 3, 1.4); fs(c, '#a9d3dc', 0); }
+    // jaw
+    c.beginPath(); c.moveTo(8, 2); c.lineTo(26, -2); c.lineTo(26, 10); c.quadraticCurveTo(16, 14, 8, 2); c.closePath(); fs(c, OUT, 0);
+    for (let i = 0; i < 4; i++) { c.beginPath(); c.moveTo(12 + i * 4, 2.4 - i * 0.9); c.lineTo(13.5 + i * 4, 8); c.lineTo(15 + i * 4, 2 - i * 0.9); fs(c, P.bone, 0); }
+    for (let i = 0; i < 3; i++) { c.beginPath(); c.moveTo(13 + i * 4.4, 11); c.lineTo(14.5 + i * 4.4, 6); c.lineTo(16 + i * 4.4, 11); fs(c, P.bone, 0); }
+    hollowEye(c, 8, -6, 4, 4.4, P.soul2);
+    // lure
+    c.beginPath(); c.moveTo(6, -14); c.quadraticCurveTo(12, -36, 26 + sw * 0.5, -26); c.strokeStyle = OUT; c.lineWidth = 3; c.stroke();
+    glow(c, 26 + sw * 0.5, -23, 16 + ch * 14, ch > 0 ? P.rose : P.flame, 0.6 + ch * 0.3);
+    circ(c, 26 + sw * 0.5, -23, 4.6 + ch * 2); fs(c, ch > 0 ? P.rose : P.flame2, 2.5);
+    c.restore();
+  },
+  // Waxling — a little melted candle that waddles with its wick burning
+  waxling(c, r, t, e) {
+    const s = r / 18; c.save(); c.scale(s, s);
+    const wob = Math.sin(t * 8 + e.seed) * 1.5;
+    tone(c, () => {
+      c.beginPath(); c.moveTo(-12, -8); c.quadraticCurveTo(-13, -16, 0, -17); c.quadraticCurveTo(13, -16, 12, -8);
+      c.lineTo(13, 10); c.quadraticCurveTo(15, 16, 10, 16); c.lineTo(8, 12); c.quadraticCurveTo(6, 18, 2, 16); c.lineTo(-2, 12); c.quadraticCurveTo(-6, 18, -9, 15); c.quadraticCurveTo(-14, 14, -12, 8); c.closePath();
+    }, P.wax, P.wax2, 3.5, -2.5, -3);
+    // drips
+    for (const [x, l] of [[-8, 8], [5, 11]]) { rrect(c, x, -10, 3.4, l + wob, 1.7); fs(c, P.wax2, 0); }
+    ell(c, 0, -15, 9, 3); fs(c, P.wax2, 0);
+    shine(c, -6, -10, 2.6, 4, 0);
+    line(c, 0, -16, 0.6, -21, OUT, 2.4);
+    candleFlame(c, 0.6, -23, 7, t, e.seed || 0);
+    glow(c, 0.6, -25, 14, P.flame, 0.5);
+    hollowEye(c, -4.4, -4, 2.8, 3.8 + Math.sin(t * 2 + e.seed) * 0.4); hollowEye(c, 4.4, -3, 2.8, 3.4);
+    tear(c, -4.4, -0.6, 4, P.wax2);
+    c.beginPath(); c.moveTo(-2.4, 3.6); c.quadraticCurveTo(0, 2, 2.4, 3.6); c.strokeStyle = OUT; c.lineWidth = 1.6; c.stroke();
+    c.restore();
+  },
+  // Wick-Wife — a tall veiled candle-bride with a crown of flames
+  wickwife(c, r, t, e) {
+    const s = r / 24; c.save(); c.scale(s, s);
+    const ch = e.charge || 0, sw = Math.sin(t * 2 + e.seed) * 2;
+    tone(c, () => { raggedRobe(c, 9, 18, -4, 28, 9, t, sw); }, P.wax, P.wax2, 4, -3, -3);
+    for (const x of [-12, -2, 9]) { rrect(c, x, 10, 3.2, 10 + Math.sin(t + x) * 2, 1.6); fs(c, P.wax2, 0); }
+    // veil
+    if (!ART_FLASH) { c.globalAlpha = 0.55; c.beginPath(); c.moveTo(-12, -20); c.quadraticCurveTo(-22, 0, -16 + sw, 22); c.lineTo(16 + sw, 22); c.quadraticCurveTo(22, 0, 12, -20); c.closePath(); c.fillStyle = '#e8e0f0'; c.fill(); c.globalAlpha = 1; }
+    tone(c, () => { ell(c, 0, -14, 10, 12); }, P.skin, P.skin2, 3.5, -2, -3);
+    litEye(c, -4, -14, 2.8, 3.8, ch > 0 ? P.danger : P.flame); litEye(c, 4, -14, 2.8, 3.8, ch > 0 ? P.danger : P.flame);
+    c.beginPath(); c.moveTo(-3, -6); c.quadraticCurveTo(0, -4, 3, -6); c.strokeStyle = OUT; c.lineWidth = 1.6; c.stroke();
+    // candle crown
+    for (let i = 0; i < 5; i++) {
+      const x = -10 + i * 5, h = 6 + (i % 2) * 3;
+      rrect(c, x - 1.8, -26 - h, 3.6, h + 2, 1.2); fs(c, P.wax, 1.8);
+      candleFlame(c, x, -29 - h, 4.5, t, i + (e.seed || 0));
+    }
+    glow(c, 0, -34, 24, P.flame, 0.45);
+    // hands holding a bouquet of wicks
+    circ(c, 0, 8, 4); fs(c, P.skin, 2.2); for (let k = -1; k <= 1; k++) line(c, k * 2, 6, k * 3.4, 0, OUT, 1.6);
+    c.restore();
+  },
+  // Mold Golem — an iron candle-mould stomping on stubby legs; a wax face is pressed into its chest
+  moldman(c, r, t, e) {
+    const s = r / 34; c.save(); c.scale(s, s);
+    const br = Math.sin(t * 1.6 + e.seed) * 1.5, step = Math.sin(t * 3 + e.seed);
+    for (const sd of [-1, 1]) { rrect(c, sd * 13 - 8, 24 + (sd > 0 ? step : -step) * 1.5, 16, 14, 4); fs(c, '#3e3a46', 4); }
+    // arms: iron ladles for hands
+    for (const sd of [-1, 1]) {
+      c.save(); c.translate(sd * 30, -10 + br); c.rotate(sd * (0.12 + step * 0.05));
+      tone(c, () => { rrect(c, -8, -4, 16, 30, 7); }, '#5a5562', '#3c3844', 4, -2, -3);
+      for (const y of [6, 16]) line(c, -6, y, 6, y, '#3c3844', 2);
+      tone(c, () => { c.beginPath(); c.arc(0, 32, 10, 0, Math.PI); c.lineTo(-10, 28); c.lineTo(10, 28); c.closePath(); }, '#6a6574', '#46424f', 4, -1, -2);
+      ell(c, 0, 30, 8, 3); fs(c, P.flame, 0); glow(c, 0, 30, 14, P.flame, 0.4);
+      c.restore();
+    }
+    // mould body
+    const body = () => { c.beginPath(); c.moveTo(-24, -24 + br); c.quadraticCurveTo(0, -32 + br, 24, -24 + br); c.lineTo(26, 22 + br); c.quadraticCurveTo(0, 30 + br, -26, 22 + br); c.closePath(); };
+    tone(c, body, '#6a6574', '#46424f', 5, -4, -5);
+    // iron bands + rivets
+    for (const y of [-14, 14]) { line(c, -25, y + br, 25, y + br, '#46424f', 3.4); for (let i = -2; i <= 2; i++) { circ(c, i * 10, y + br, 1.8); fs(c, '#8a8598', 1.2); } }
+    // wax face pressed into the chest
+    tone(c, () => { ell(c, 0, 0 + br, 15, 17); }, P.wax, P.wax2, 4, -2, -3);
+    litEye(c, -6, -2 + br, 3.6, 4.6, P.flame); litEye(c, 6, -2 + br, 3.6, 4.6, P.flame);
+    c.beginPath(); c.moveTo(-6, 8 + br); c.quadraticCurveTo(0, 5 + br, 6, 8 + br); c.strokeStyle = OUT; c.lineWidth = 2; c.stroke();
+    // wax oozing out of the face's edge
+    for (const [x, l] of [[-12, 10], [9, 14], [2, 8]]) { rrect(c, x, 10 + br, 4, l + Math.sin(t * 2 + x) * 2, 2); fs(c, P.wax, 1.6); }
+    // pouring funnel with a lit wick
+    tone(c, () => { c.beginPath(); c.moveTo(-12, -27 + br); c.lineTo(-8, -40 + br); c.lineTo(8, -40 + br); c.lineTo(12, -27 + br); c.closePath(); }, '#7a7584', '#55505f', 4, -2, -2);
+    ell(c, 0, -40 + br, 9, 3.6); fs(c, P.wax2, 3);
+    line(c, 0, -41 + br, 0.6, -46 + br, OUT, 2.4);
+    candleFlame(c, 0.6, -50 + br, 7, t, e.seed || 0); glow(c, 0.6, -52 + br, 16, P.flame, 0.5);
+    c.restore();
+  },
+  // Porcelain Babe — a cracked doll baby in a lace bonnet, one eye missing
+  babe(c, r, t, e) {
+    const s = r / 18; c.save(); c.scale(s, s);
+    const cr = Math.sin(t * 8 + e.seed);
+    for (const sd of [-1, 1]) { ell(c, sd * 10, 12 + (sd > 0 ? cr : -cr) * 1.5, 5, 4); fs(c, P.bone, 3); }
+    tone(c, () => { ell(c, 0, 8, 12, 9); }, '#e8d8e8', '#c4afc4', 3.5, -2, -2);
+    for (let i = -2; i <= 2; i++) circ(c, i * 4, 14, 1.6), fs(c, '#c4afc4', 0);
+    // bonnet
+    tone(c, () => { c.beginPath(); c.arc(0, -6, 16, Math.PI * 0.9, Math.PI * 2.1); c.closePath(); }, '#f3c8d8', '#d39ab0', 3.5, -2, -2);
+    for (let i = 0; i < 9; i++) { const a = Math.PI * 0.9 + i / 8 * Math.PI * 1.2; circ(c, Math.cos(a) * 16, -6 + Math.sin(a) * 16, 2.2); fs(c, P.white, 1.4); }
+    // face
+    tone(c, () => { circ(c, 0, -4, 11.5); }, P.bone, P.bone2, 3.5, -2, -3);
+    shine(c, -5, -10, 3, 1.8);
+    hollowEye(c, -4.4, -5, 3.4, 4.2);
+    circ(c, 4.4, -5, 3.6); fs(c, OUT, 0); glow(c, 4.4, -5, 8, P.rose, 0.35);
+    // crack from the empty eye
+    c.beginPath(); c.moveTo(6.6, -8); c.lineTo(9, -12); c.lineTo(8, -14); c.moveTo(7, -2); c.lineTo(9, 1); c.strokeStyle = OUT; c.lineWidth = 1.4; c.stroke();
+    blush(c, -7, 0, 2.4, 1.4);
+    // pacifier
+    circ(c, 0, 3, 3); fs(c, P.rose, 2); ell(c, 0, 3, 5, 1.6); fs(c, '#f3c8d8', 1.6);
+    c.restore();
+  },
+  // Rocking Nightmare — a skull-headed rocking horse with a rag mane
+  rocker(c, r, t, e) {
+    const s = r / 26; c.save(); c.scale(s, s);
+    const rk = Math.sin(t * (e.state === 'charge' || e.charge ? 12 : 4) + e.seed) * 0.22;
+    c.rotate(rk);
+    // rocker
+    c.beginPath(); c.moveTo(-30, 12); c.quadraticCurveTo(0, 30, 30, 12); c.strokeStyle = OUT; c.lineWidth = 9; c.stroke(); c.strokeStyle = '#7a4a2a'; c.lineWidth = 5; c.stroke();
+    for (const x of [-16, 14]) { line(c, x, 2, x - 2, 18, OUT, 6); line(c, x, 2, x - 2, 18, '#a87a50', 3); }
+    // body
+    tone(c, () => { ell(c, 0, 0, 22, 10); }, P.bone, P.bone2, 4, -3, -3);
+    for (const [x, y] of [[-12, -2], [-2, 3], [8, -3]]) { circ(c, x, y, 2.6); fs(c, P.crimson, 0); }
+    // saddle
+    c.beginPath(); c.moveTo(-6, -8); c.quadraticCurveTo(0, -14, 6, -8); c.closePath(); fs(c, P.crimson, 2.5);
+    // tail
+    for (let k = 0; k < 3; k++) { c.beginPath(); c.moveTo(-20, -4); c.quadraticCurveTo(-30, -6 + k * 4, -32, 4 + k * 3); c.strokeStyle = k % 2 ? '#3a1a26' : '#5a2a3e'; c.lineWidth = 3; c.stroke(); }
+    // neck + skull head
+    tone(c, () => { c.beginPath(); c.moveTo(12, -6); c.lineTo(18, -24); c.lineTo(26, -22); c.lineTo(22, -4); c.closePath(); }, P.bone, P.bone2, 3.5, -1, -2);
+    tone(c, () => { c.beginPath(); c.moveTo(14, -28); c.quadraticCurveTo(22, -38, 32, -30); c.lineTo(38, -22); c.quadraticCurveTo(36, -16, 30, -18); c.lineTo(18, -18); c.closePath(); }, P.bone, P.bone2, 3.5, -1, -2);
+    litEye(c, 24, -27, 3, 3.4, P.danger);
+    circ(c, 35, -21, 1.2); fs(c, OUT, 0);
+    for (let i = 0; i < 3; i++) line(c, 28 + i * 3, -19, 28 + i * 3, -16, OUT, 1.4);
+    // rag mane
+    for (let k = 0; k < 4; k++) { c.beginPath(); c.moveTo(16 + k * 2, -30 + k * 3); c.quadraticCurveTo(8 + k, -26 + k * 4, 10 + k * 2 + Math.sin(t * 6 + k) * 2, -18 + k * 3); c.strokeStyle = k % 2 ? '#3a1a26' : '#5a2a3e'; c.lineWidth = 3.4; c.stroke(); }
+    c.restore();
+  },
+  // Jack-in-the-Grave — a grinning jester on a spring from a little coffin box
+  jack(c, r, t, e) {
+    const s = r / 22; c.save(); c.scale(s, s);
+    const ch = e.charge || 0, up = 4 + ch * 10 + Math.sin(t * 6 + e.seed) * 2;
+    // box
+    tone(c, () => { rrect(c, -15, 4, 30, 20, 3); }, '#5a3a2c', '#3a2418', 4, -3, -3);
+    line(c, -15, 12, 15, 12, '#3a2418', 2);
+    c.beginPath(); c.moveTo(-15, 4); c.lineTo(-20, -6); c.lineTo(-4, -4); c.closePath(); fs(c, '#6a4a3a', 3);
+    circ(c, 0, 16, 3); fs(c, P.gold, 2);
+    // crank
+    line(c, 15, 14, 21, 14, OUT, 3); line(c, 21, 14, 21 + Math.cos(t * 6) * 4, 14 + Math.sin(t * 6) * 4, OUT, 3);
+    // spring
+    c.beginPath(); for (let i = 0; i <= 10; i++) c.lineTo((i % 2 ? -4 : 4), 4 - i / 10 * up); c.strokeStyle = OUT; c.lineWidth = 3.4; c.stroke(); c.strokeStyle = '#b8b8c8'; c.lineWidth = 1.6; c.stroke();
+    // head
+    c.save(); c.translate(0, -8 - up);
+    for (const [sd, col] of [[-1, P.crimson], [1, '#2b2b45']]) { c.beginPath(); c.moveTo(sd * 4, -8); c.quadraticCurveTo(sd * 18, -18, sd * 16, -4); c.lineTo(sd * 8, -6); c.closePath(); fs(c, col, 2.5); circ(c, sd * 16, -3, 2.6); fs(c, P.gold, 1.6); }
+    tone(c, () => { circ(c, 0, 0, 10); }, P.bone, P.bone2, 3.5, -2, -2);
+    hollowEye(c, -3.6, -1.6, 2.6, 3.4, ch > 0 ? P.danger : null); hollowEye(c, 3.6, -1.6, 2.6, 3.4, ch > 0 ? P.danger : null);
+    c.beginPath(); c.moveTo(-6, 3); c.quadraticCurveTo(0, 10, 6, 3); c.closePath(); fs(c, P.crimson, 2);
+    circ(c, 0, 1.4, 1.8); fs(c, P.danger, 1.2);
+    blush(c, -6.4, 3.4, 2, 1.2); blush(c, 6.4, 3.4, 2, 1.2);
+    c.restore();
+    c.restore();
+  },
+  // Cogbeetle — a brass-gear beetle on clock-hand legs
+  cog(c, r, t, e) {
+    const s = r / 16; c.save(); c.scale(s, s);
+    const run = t * 20 + e.seed;
+    for (let i = 0; i < 3; i++) for (const sd of [-1, 1]) { const a = Math.sin(run + i * 2) * 0.5; line(c, -6 + i * 6, 0, -8 + i * 6 + Math.sin(a) * 6, sd * 14, OUT, 3.4); line(c, -6 + i * 6, 0, -8 + i * 6 + Math.sin(a) * 6, sd * 14, P.gold2, 1.6); }
+    // gear shell
+    c.save(); c.rotate(t * 2);
+    c.beginPath(); for (let i = 0; i < 20; i++) { const a = i / 20 * TAU, rr = i % 2 ? 13 : 10.5; c.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); } c.closePath(); fs(c, P.gold2, 3);
+    c.restore();
+    tone(c, () => { circ(c, 0, 0, 9.5); }, '#d9a23e', P.gold2, 2.5, -1.5, -2);
+    circ(c, 0, 0, 3); fs(c, '#5a3a1c', 1.6);
+    line(c, 0, 0, Math.cos(t * 3) * 7, Math.sin(t * 3) * 7, OUT, 1.6);
+    shine(c, -4, -5, 3, 1.6);
+    // head
+    tone(c, () => { ell(c, 13, 0, 5.5, 5); }, '#3a3446', '#24202c', 2.5, -1, -1);
+    litEye(c, 15, -1.5, 2, 2, P.teal);
+    line(c, 17, -3, 22, -7, OUT, 1.4); line(c, 17, 3, 22, 7, OUT, 1.4);
+    c.restore();
+  },
+  // Pendulum Shade — a clock-faced ghost with a swinging blade hanging from its hem
+  pendulum(c, r, t, e) {
+    const s = r / 22; c.save(); c.scale(s, s);
+    const sw = Math.sin(t * 3 + e.seed) * 0.55, bob = Math.sin(t * 2 + e.seed) * 1.5;
+    // blade
+    c.save(); c.translate(0, 8); c.rotate(sw);
+    line(c, 0, 0, 0, 22, OUT, 4); line(c, 0, 0, 0, 22, P.gold2, 2);
+    tone(c, () => { c.beginPath(); c.moveTo(-13, 20); c.quadraticCurveTo(0, 36, 13, 20); c.quadraticCurveTo(0, 27, -13, 20); c.closePath(); }, '#d6dae6', '#9aa0b4', 3, 0, -2);
+    c.restore();
+    c.save(); c.translate(0, bob);
+    // ghost body
+    tone(c, () => { c.beginPath(); c.moveTo(-19, 2); c.bezierCurveTo(-21, -34, 21, -34, 19, 2); c.lineTo(15, 13); c.lineTo(9, 7); c.lineTo(3, 15); c.lineTo(-3, 7); c.lineTo(-9, 14); c.lineTo(-15, 8); c.closePath(); }, '#2f5a55', '#1c3c38', 4, -2, -3);
+    // little arms
+    for (const sd of [-1, 1]) { c.beginPath(); c.moveTo(sd * 17, -4); c.quadraticCurveTo(sd * 25, 0, sd * 23, 6 + Math.sin(t * 3 + sd) * 2); c.strokeStyle = OUT; c.lineWidth = 5; c.stroke(); c.strokeStyle = '#2f5a55'; c.lineWidth = 2.4; c.stroke(); }
+    // clock face
+    tone(c, () => { circ(c, 0, -11, 12); }, P.bone, P.bone2, 3, -1, -2);
+    for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; line(c, Math.cos(a) * 9.4, -11 + Math.sin(a) * 9.4, Math.cos(a) * 11, -11 + Math.sin(a) * 11, OUT, i % 3 ? 1 : 1.8); }
+    litEye(c, -4, -12.5, 2.8, 3.4, P.teal); litEye(c, 4, -12.5, 2.8, 3.4, P.teal);
+    line(c, 0, -11, Math.cos(t) * 5, -11 + Math.sin(t) * 5, OUT, 1.4);
+    c.beginPath(); c.moveTo(-3, -5); c.quadraticCurveTo(0, -3.4, 3, -5); c.strokeStyle = OUT; c.lineWidth = 1.4; c.stroke();
+    c.restore();
+    c.restore();
+  },
+  // Toll-Taker — a hooded ferryman with coin eyes, a lantern and a toll bell
+  tolltaker(c, r, t, e) {
+    const s = r / 24; c.save(); c.scale(s, s);
+    const ch = e.charge || 0, sw = Math.sin(t * 2 + e.seed) * 2;
+    tone(c, () => { raggedRobe(c, 11, 18, -6, 26, 8, t, sw); }, '#22303a', '#121c24', 4, -3, -3);
+    tone(c, () => { c.beginPath(); c.moveTo(-14, -2); c.bezierCurveTo(-17, -36, 17, -36, 14, -2); c.quadraticCurveTo(0, 4, -14, -2); c.closePath(); }, '#2b3c48', '#17242e', 4, -2, -3);
+    ell(c, 0, -15, 9, 10.5); fs(c, OUT, 0);
+    // coin eyes
+    for (const sd of [-1, 1]) { circ(c, sd * 3.8, -16, 3.2); fs(c, P.gold, 1.6); line(c, sd * 3.8, -18, sd * 3.8, -14, P.gold2, 1.2); }
+    glow(c, 0, -16, 14, P.gold, 0.4 + ch * 0.3);
+    // oar
+    line(c, -18, -26, -14, 30, OUT, 5); line(c, -18, -26, -14, 30, P.rust, 2.4);
+    ell(c, -13, 30, 4, 8); fs(c, P.rust, 2.4);
+    // bell
+    c.save(); c.translate(15, 4 + Math.sin(t * 4) * 1.5); c.rotate(Math.sin(t * 5) * 0.2 + ch * Math.sin(t * 30) * 0.3);
+    line(c, 0, -10, 0, -4, OUT, 2);
+    c.beginPath(); c.moveTo(-6, 6); c.quadraticCurveTo(-6, -6, 0, -6); c.quadraticCurveTo(6, -6, 6, 6); c.closePath(); fs(c, P.gold2, 2.5);
+    circ(c, 0, 7, 1.8); fs(c, OUT, 0);
+    c.restore();
+    c.restore();
+  },
+});
+/* ---- art_v3_bosses.js ---- */
+
+/* =========================================================================
+   ART v3 (bosses) — the eight great dead, redrawn as big chibi set pieces
+   in the house style: oversized pale faces, hollow eyes, thick ink, soft
+   form shading and one signature glow each so they read across the arena.
+   Unit space: r = 80 (scaled from each boss's real radius).
+   ========================================================================= */
+Object.assign(BossArt, {
+  // Mother Mire — a weeping mother rising from a mound of mire, rose-vine arms creeping out
+  mire(c, r, t, b) {
+    const s = r / 80; c.save(); c.scale(s, s);
+    const ph = b.phase || 1, g = t * (b.state === 'lunge' ? 16 : 4), open = b.mouth || 0;
+    // gnarled root arms: tapered, knuckled, thorned, ending in clawed hands
+    for (let i = 0; i < 8; i++) {
+      const sd = i < 4 ? -1 : 1, k = i % 4, w = Math.sin(g + i * 1.7) * 10;
+      const bx = -54 + k * 32, by = 18 + sd * 14, ex = bx + (k - 1.5) * 30 + w, ey = sd * (70 + Math.cos(g + i) * 6) + 18;
+      const mx = bx + (k - 1.5) * 20, my = 18 + sd * 64;
+      const pts = []; for (let j = 0; j <= 8; j++) { const u = j / 8, x = (1 - u) * (1 - u) * bx + 2 * (1 - u) * u * mx + u * u * ex, y = (1 - u) * (1 - u) * by + 2 * (1 - u) * u * my + u * u * ey; pts.push([x, y]); }
+      for (const [col, extra] of [[OUT, 7], ['#3c4a32', 0]]) for (let j = 0; j < 8; j++) line(c, pts[j][0], pts[j][1], pts[j + 1][0], pts[j + 1][1], col, 15 - j * 1.1 + extra);
+      if (!ART_FLASH) for (let j = 0; j < 7; j++) line(c, pts[j][0] - 2, pts[j][1] - 2, pts[j + 1][0] - 2, pts[j + 1][1] - 2, '#5d7047', 2.4);
+      // knuckle and thorns
+      circ(c, pts[4][0], pts[4][1], 7); fs(c, '#3c4a32', 3.5);
+      for (const j of [2, 6]) { const [x, y] = pts[j]; c.beginPath(); c.moveTo(x - 3, y); c.lineTo(x + sd * 2, y - sd * -9); c.lineTo(x + 3, y); fs(c, P.bone2, 2); }
+      // hand
+      c.save(); c.translate(ex, ey);
+      for (let f = -2; f <= 1; f++) { c.beginPath(); c.moveTo(0, 0); c.quadraticCurveTo(f * 6, sd * 9, f * 7 + 2, sd * 16); c.strokeStyle = OUT; c.lineWidth = 6; c.stroke(); c.strokeStyle = '#4a5a3e'; c.lineWidth = 2.6; c.stroke(); c.beginPath(); c.moveTo(f * 7, sd * 15); c.lineTo(f * 7 + 3, sd * 21); c.lineTo(f * 7 + 4, sd * 14); fs(c, P.bone, 1.4); }
+      circ(c, 0, 0, 8); fs(c, '#4a5a3e', 3.5);
+      c.restore();
+      if (k === 1 || k === 2) { const [x, y] = pts[5]; for (const [dx, dy] of [[-6, -3], [6, 2]]) { ell(c, x + dx, y + dy, 5, 2.4, 0.6); fs(c, P.moss, 1.6); } circ(c, x, y, 6.5); fs(c, ph >= 2 ? P.danger : P.crimson, 3); c.beginPath(); c.arc(x, y, 3, 0, TAU * 0.7); c.strokeStyle = P.blood; c.lineWidth = 1.6; c.stroke(); }
+    }
+    // mire mound
+    tone(c, () => { c.beginPath(); c.moveTo(-96, 40); c.bezierCurveTo(-104, -10, -60, -34, -10, -30); c.bezierCurveTo(50, -34, 104, -6, 96, 40); c.bezierCurveTo(70, 62, -70, 62, -96, 40); c.closePath(); }, '#3a3147', '#251e30', 6, -6, -8);
+    if (!ART_FLASH) { c.globalAlpha = 0.6; for (const [x, y, rx] of [[-60, 30, 18], [40, 36, 22], [70, 10, 12]]) { ell(c, x, y, rx, rx * 0.35); c.fillStyle = '#2a4a3a'; c.fill(); } c.globalAlpha = 1; }
+    // mud dripping from the rim and lily pads in the muck
+    for (const [x, l] of [[-70, 14], [-34, 20], [8, 12], [46, 18], [80, 10]]) { const y = -18 + Math.abs(x) * 0.18; rrect(c, x - 4, y, 8, l + Math.sin(t * 1.4 + x) * 3, 4); fs(c, '#2a2236', 0); }
+    for (const [x, y] of [[-48, 44], [30, 48]]) { c.beginPath(); c.ellipse(x, y, 12, 5, 0, 0.3, TAU - 0.1); c.lineTo(x, y); c.closePath(); fs(c, P.moss, 2.5); }
+    // grubs peeking from burrows
+    for (const [x, y] of [[-70, 18], [64, 28], [-24, 40]]) { ell(c, x, y, 10, 5); fs(c, OUT, 0); c.save(); c.translate(x, y - 3 - Math.abs(Math.sin(t * 3 + x)) * 4); ell(c, 0, 0, 6, 5); fs(c, P.bone, 2.5); hollowEye(c, -2, -1, 1.4, 1.8, null, false); hollowEye(c, 2, -1, 1.4, 1.8, null, false); c.restore(); }
+    // roses on the mound
+    for (const [x, y] of [[-40, -14], [20, -20], [76, 14], [-84, 28]]) { for (const sd of [-1, 1]) { ell(c, x + sd * 9, y + 4, 6, 3, sd * 0.5); fs(c, P.moss, 2); } circ(c, x, y, 8); fs(c, ph >= 2 ? P.danger : P.crimson, 3.5); c.beginPath(); c.arc(x, y, 4, 0, TAU * 0.75); c.strokeStyle = P.blood; c.lineWidth = 2; c.stroke(); if (ph >= 2) glow(c, x, y, 18, P.danger, 0.35); }
+    // hair mass behind the face
+    const hy = -38 + Math.sin(t * 1.6) * 3;
+    c.beginPath(); c.moveTo(-50, hy - 6); c.bezierCurveTo(-60, hy - 66, 60, hy - 66, 50, hy - 6);
+    c.quadraticCurveTo(58, hy + 40, 46, hy + 64); c.lineTo(34, hy + 30); c.lineTo(24, hy + 60); c.lineTo(14, hy + 34); c.lineTo(-14, hy + 34); c.lineTo(-24, hy + 62); c.lineTo(-34, hy + 30); c.lineTo(-46, hy + 66); c.quadraticCurveTo(-58, hy + 40, -50, hy - 6); c.closePath();
+    fs(c, '#120d18', 6);
+    // face
+    tone(c, () => { ell(c, 0, hy, 38, 42); }, P.ghost, P.ghost2, 6, -5, -6);
+    shine(c, -16, hy - 26, 9, 5);
+    // parted fringe
+    for (const sd of [-1, 1]) { c.beginPath(); c.moveTo(0, hy - 42); c.bezierCurveTo(sd * 30, hy - 46, sd * 44, hy - 20, sd * 40, hy + 24); c.quadraticCurveTo(sd * 30, hy - 6, sd * 26, hy - 22); c.quadraticCurveTo(sd * 14, hy - 34, 0, hy - 36); c.closePath(); fs(c, '#120d18', 0); }
+    const eyeC = ph >= 2 ? P.danger : null;
+    hollowEye(c, -14, hy - 2, 10, 13, eyeC); hollowEye(c, 14, hy - 2, 10, 13, eyeC);
+    if (ph >= 2) { glow(c, -14, hy, 22, P.danger, 0.4); glow(c, 14, hy, 22, P.danger, 0.4); }
+    // black tears
+    for (const sd of [-1, 1]) { c.beginPath(); c.moveTo(sd * 17, hy + 8); c.quadraticCurveTo(sd * 21, hy + 24, sd * 17, hy + 34 + Math.sin(t * 2 + sd) * 4); c.quadraticCurveTo(sd * 13, hy + 22, sd * 12, hy + 8); c.closePath(); fs(c, OUT, 0); }
+    // mouth
+    ell(c, 0, hy + 22, 7 + open * 4, 4 + open * 12); fs(c, OUT, 0);
+    if (open > 0.2) for (let i = -2; i <= 2; i++) { c.beginPath(); c.moveTo(i * 3.4 - 1.6, hy + 14 - open * 4); c.lineTo(i * 3.4, hy + 20 - open * 2); c.lineTo(i * 3.4 + 1.6, hy + 14 - open * 4); fs(c, P.bone, 0); }
+    blush(c, -26, hy + 14, 6, 3); blush(c, 26, hy + 14, 6, 3);
+    c.restore();
+  },
+  // The Bonewright — a big-skulled tailor: top hat bristling with pins, monocle, tape-measure scarf, giant needle
+  bonewright(c, r, t, b) {
+    const s = r / 70; c.save(); c.scale(s, s);
+    const ph = b.phase || 1, sw = Math.sin(t * 2) * 3;
+    let na = b.aim !== undefined ? b.aim : 0.4;
+    if ((b.face || 1) < 0) na = Math.PI - na;
+    // tailcoat
+    // red thread (behind) trailing from the needle's eye
+    c.beginPath(); const tx = 26 + Math.cos(na) * 40, ty = -2 + Math.sin(na) * 40;
+    c.moveTo(tx, ty); c.bezierCurveTo(tx - 20, ty + 40, -60, 40 + sw * 2, -84, 10 + Math.sin(t * 3) * 10);
+    c.strokeStyle = OUT; c.lineWidth = 6; c.stroke(); c.strokeStyle = P.crimson; c.lineWidth = 3; c.stroke();
+    tone(c, () => { c.beginPath(); c.moveTo(-30, -10); c.quadraticCurveTo(-52, 30, -48, 66); c.lineTo(-30 + sw, 74); c.lineTo(-18 + sw, 62); c.lineTo(-6, 72); c.lineTo(6, 72); c.lineTo(18 + sw, 62); c.lineTo(30 + sw, 74); c.lineTo(48, 66); c.quadraticCurveTo(52, 30, 30, -10); c.closePath(); }, '#2e2438', '#1b1424', 6, -5, -5);
+    // waistcoat + ribs
+    c.beginPath(); c.moveTo(-14, -8); c.lineTo(14, -8); c.lineTo(10, 46); c.lineTo(0, 54); c.lineTo(-10, 46); c.closePath(); fs(c, '#5a1a2e', 4);
+    for (let i = 0; i < 4; i++) { circ(c, 0, 4 + i * 11, 3); fs(c, P.gold, 2); }
+    // lapels
+    for (const sd of [-1, 1]) { c.beginPath(); c.moveTo(sd * 14, -8); c.lineTo(sd * 26, -4); c.lineTo(sd * 12, 30); c.closePath(); fs(c, '#3e3050', 3.5); }
+    // tape-measure scarf
+    c.beginPath(); c.moveTo(-24, -12); c.quadraticCurveTo(0, 0, 24, -12); c.lineTo(20, 40 + sw); c.lineTo(12, 40 + sw); c.lineTo(14, -2); c.quadraticCurveTo(0, 6, -18, -4); c.closePath(); fs(c, P.gold, 3.5);
+    for (let i = 0; i < 6; i++) line(c, 13 + i * 0.2, 4 + i * 6, 17, 4 + i * 6, OUT, 1.6);
+    // spool on the back arm
+    c.save(); c.translate(-44, 16 + sw * 0.5);
+    line(c, 14, -20, 2, -4, OUT, 9); line(c, 14, -20, 2, -4, P.bone2, 4.5);
+    rrect(c, -12, -6, 24, 26, 4); fs(c, '#7a5236', 4); rrect(c, -9, -1, 18, 16, 2); fs(c, P.crimson, 3);
+    c.restore();
+    // needle arm toward aim
+    c.save(); c.translate(26, -2); c.rotate(na);
+    line(c, 0, 0, 34, 0, OUT, 10); line(c, 0, 0, 34, 0, P.bone2, 5);
+    circ(c, 36, 0, 7); fs(c, P.bone, 3.5);
+    c.beginPath(); c.moveTo(30, -5); c.lineTo(112, 0); c.lineTo(30, 5); c.closePath(); fs(c, '#d6dae6', 4);
+    ell(c, 40, 0, 5, 2.4); fs(c, OUT, 0);
+    shine(c, 60, -1.6, 18, 1.2, 0, 0.6);
+    c.restore();
+    // big skull
+    tone(c, () => { c.beginPath(); c.arc(0, -40, 32, Math.PI * 0.82, Math.PI * 2.18); c.quadraticCurveTo(18, -6, 0, -6); c.quadraticCurveTo(-18, -6, -26, -22); c.closePath(); }, P.bone, P.bone2, 6, -5, -5);
+    shine(c, -14, -58, 8, 4);
+    hollowEye(c, -12, -38, 9, 11, ph >= 2 ? P.danger : null, ph < 2);
+    hollowEye(c, 12, -38, 9, 11, ph >= 2 ? P.danger : null, ph < 2);
+    // monocle
+    circ(c, 12, -38, 13); c.strokeStyle = OUT; c.lineWidth = 7; c.stroke(); c.strokeStyle = P.gold; c.lineWidth = 3.5; c.stroke();
+    if (!ART_FLASH) { c.globalAlpha = 0.25; circ(c, 12, -38, 11); c.fillStyle = '#cfe8ff'; c.fill(); c.globalAlpha = 1; }
+    c.beginPath(); c.moveTo(24, -32); c.quadraticCurveTo(32, -10, 22, 8); c.strokeStyle = P.gold; c.lineWidth = 2; c.stroke();
+    // nose + grin
+    c.beginPath(); c.moveTo(0, -27); c.lineTo(-3.4, -21); c.lineTo(3.4, -21); c.closePath(); fs(c, OUT, 0);
+    rrect(c, -14, -17, 28, 8, 3); fs(c, OUT, 0);
+    for (let i = -3; i <= 3; i++) { rrect(c, i * 4 - 1.6, -17, 3.2, 3.6, 1); fs(c, P.bone, 0); rrect(c, i * 4 - 1.6, -12.6, 3.2, 3.6, 1); fs(c, P.bone, 0); }
+    // top hat with pins
+    c.save(); c.translate(0, -70); c.rotate(-0.08);
+    ell(c, 0, 0, 38, 7); fs(c, '#1b1424', 5);
+    tone(c, () => { rrect(c, -24, -46, 48, 46, 5); }, '#2e2438', '#1b1424', 5, -3, -3);
+    rrect(c, -24, -14, 48, 9, 2); fs(c, P.crimson, 3);
+    const pins = [P.gold, P.soul, P.rose, P.bile, P.lilac];
+    for (let i = 0; i < 5; i++) { const x = -16 + i * 8; line(c, x, -40, x + (i - 2) * 3, -62 - (i % 2) * 6, OUT, 3.4); line(c, x, -40, x + (i - 2) * 3, -62 - (i % 2) * 6, '#d6dae6', 1.6); circ(c, x + (i - 2) * 3, -63 - (i % 2) * 6, 3.6); fs(c, pins[i], 2); }
+    c.restore();
+    c.restore();
+  },
+  // The Chandler — a lumpy wax giant with a candelabra crown, one great eye and a ladle of molten wax
+  chandler(c, r, t, b) {
+    const s = r / 78; c.save(); c.scale(s, s);
+    const ph = b.phase || 1, melt = b.melt || 0, open = b.mouth || 0;
+    c.save(); c.scale(1 + melt * 0.2, 1 - melt * 0.25); c.translate(0, melt * 30);
+    // feet puddle
+    ell(c, 0, 66, 76, 14); fs(c, P.wax2, 5);
+    // body
+    tone(c, () => {
+      c.beginPath(); c.moveTo(-62, 60); c.bezierCurveTo(-78, 10, -66, -50, -40, -64); c.quadraticCurveTo(0, -80, 40, -64); c.bezierCurveTo(66, -50, 78, 10, 62, 60);
+      for (let i = 0; i <= 8; i++) { const x = 62 - i * 15.5; c.lineTo(x, 60 + ((i % 2) ? 10 + Math.sin(t * 2 + i) * 3 + melt * 10 : 0)); }
+      c.closePath();
+    }, P.wax, P.wax2, 6, -8, -8);
+    // drips
+    for (const [x, l] of [[-50, 26], [-22, 34], [30, 22], [52, 30]]) { rrect(c, x - 4, -40, 8, l + 20 + Math.sin(t * 1.5 + x) * 5 + melt * 26, 4); fs(c, P.wax2, 0); }
+    shine(c, -34, -46, 12, 6);
+    // leather apron
+    tone(c, () => { c.beginPath(); c.moveTo(-34, -8); c.lineTo(34, -8); c.lineTo(40, 54); c.lineTo(-40, 54); c.closePath(); }, '#6a3f24', '#4a2a16', 5, -4, -4);
+    rrect(c, -18, 14, 36, 18, 4); fs(c, '#4a2a16', 3);
+    for (let i = 0; i < 3; i++) { rrect(c, -14 + i * 10, 8, 4, 12, 2); fs(c, P.wax, 2); }
+    // great eye
+    const lx = Math.cos(b.look || 0) * 6, ly = Math.sin(b.look || 0) * 4;
+    tone(c, () => { ell(c, 0, -38, 26, 22); }, P.white, '#e3d8c8', 5, -3, -3);
+    circ(c, lx, -38 + ly, 13); fs(c, ph >= 2 ? P.danger : P.flame, 3);
+    circ(c, lx, -38 + ly, 6.5); fs(c, OUT, 0);
+    circ(c, lx - 4, -42 + ly, 2.6); fs(c, '#fff', 0);
+    glow(c, lx, -38 + ly, 30, ph >= 2 ? P.danger : P.flame, 0.35);
+    // heavy lid + brows of wax
+    c.beginPath(); c.moveTo(-30, -44); c.quadraticCurveTo(0, -70 + Math.sin(t * 0.8) * 2, 30, -44); c.quadraticCurveTo(0, -56, -30, -44); c.closePath(); fs(c, P.wax2, 4);
+    // grin
+    c.beginPath(); c.moveTo(-22, -12); c.quadraticCurveTo(0, -2 + open * 12, 22, -12); c.quadraticCurveTo(0, 2 + open * 18, -22, -12); c.closePath(); fs(c, OUT, 0);
+    for (let i = -3; i <= 3; i++) { c.beginPath(); c.moveTo(i * 5.6 - 2, -10 + Math.abs(i) * 0.6); c.lineTo(i * 5.6, -5 + Math.abs(i) * 0.4); c.lineTo(i * 5.6 + 2, -10 + Math.abs(i) * 0.6); fs(c, P.wax, 0); }
+    // candelabra crown
+    for (let i = 0; i < 7; i++) {
+      const a = -Math.PI / 2 + (i - 3) * 0.32, x = Math.cos(a) * 52, y = -32 + Math.sin(a) * 52, h = 18 + (3 - Math.abs(i - 3)) * 5;
+      rrect(c, x - 5, y - h, 10, h + 6, 3); fs(c, P.wax, 3.5);
+      line(c, x, y - h, x, y - h - 5, OUT, 2.4);
+      candleFlame(c, x, y - h - 9, ph >= 2 ? 13 : 10, t, i * 3);
+      glow(c, x, y - h - 12, 26, ph >= 2 ? P.ember : P.flame, 0.4);
+    }
+    // ladle arm
+    c.save(); c.translate(56, -14); c.rotate(-0.6 + Math.sin(t * 1.4) * 0.12 - open * 0.3);
+    line(c, 0, 0, 52, 0, OUT, 12); line(c, 0, 0, 52, 0, P.wax2, 6);
+    line(c, 52, 0, 100, -4, OUT, 7); line(c, 52, 0, 100, -4, '#8a8598', 3.5);
+    c.beginPath(); c.arc(106, -2, 14, -0.2, Math.PI + 0.2); c.closePath(); fs(c, '#6a6574', 4);
+    ell(c, 106, -2, 12, 4); fs(c, P.flame, 0); glow(c, 106, -4, 26, P.flame, 0.55);
+    c.restore();
+    c.restore();
+    c.restore();
+  },
+  // Saint Sorrow — a drowned saint whose skirt is a great bronze bell; she weeps without end
+  sorrow(c, r, t, b) {
+    const s = r / 80; c.save(); c.scale(s, s);
+    const ph = b.phase || 1, ring = b.ring || 0, sway = Math.sin(t * 1.6) * 0.04 + ring * Math.sin(t * 30) * 0.05;
+    // halo
+    c.save(); c.translate(0, -60);
+    glow(c, 0, 0, 90 + ring * 30, ph >= 2 ? P.danger : P.gold, 0.35 + ring * 0.3);
+    circ(c, 0, 0, 56 + ring * 6); c.strokeStyle = OUT; c.lineWidth = 12; c.stroke(); c.strokeStyle = ph >= 2 ? P.crimson : P.gold; c.lineWidth = 6; c.stroke();
+    for (let i = 0; i < 12; i++) { const a = i / 12 * TAU + t * 0.2; line(c, Math.cos(a) * 62, Math.sin(a) * 62, Math.cos(a) * 74, Math.sin(a) * 74, ph >= 2 ? P.crimson : P.gold, 3); }
+    if (ph >= 2) { c.beginPath(); c.moveTo(30, -46); c.lineTo(22, -30); c.lineTo(30, -24); c.lineTo(20, -8); c.strokeStyle = OUT; c.lineWidth = 3; c.stroke(); }
+    c.restore();
+    c.save(); c.rotate(sway);
+    // bell skirt
+    tone(c, () => { c.beginPath(); c.moveTo(-26, -24); c.bezierCurveTo(-46, -10, -54, 30, -76, 66); c.quadraticCurveTo(0, 82, 76, 66); c.bezierCurveTo(54, 30, 46, -10, 26, -24); c.closePath(); }, '#4b8a8a', '#2e5e62', 6, -8, -8);
+    ell(c, 0, 68, 78, 12); fs(c, '#3a7272', 5);
+    // stained glass panels
+    for (let i = 0; i < 3; i++) {
+      const x = -30 + i * 30, col = [P.soul2, P.crimson, P.gold][i];
+      c.beginPath(); c.moveTo(x - 9, 50); c.lineTo(x - 7, 14); c.quadraticCurveTo(x, 2, x + 7, 14); c.lineTo(x + 9, 50); c.closePath(); fs(c, col, 4);
+      line(c, x - 8, 32, x + 8, 32, OUT, 2.4);
+    }
+    shine(c, -30, -2, 6, 22, 0.35, 0.3);
+    // clapper
+    line(c, 0, 66, 0, 84, OUT, 5); circ(c, Math.sin(t * 2) * 4, 90, 9); fs(c, '#3a4040', 4);
+    // hooded head
+    tone(c, () => { c.beginPath(); c.moveTo(-34, -20); c.bezierCurveTo(-42, -96, 42, -96, 34, -20); c.quadraticCurveTo(0, -10, -34, -20); c.closePath(); }, '#2e5e62', '#1d3e42', 6, -4, -5);
+    tone(c, () => { ell(c, 0, -52, 26, 28); }, P.ghost, P.ghost2, 5, -3, -4);
+    shine(c, -10, -68, 6, 3.4);
+    const ec = ph >= 2 ? P.danger : null;
+    hollowEye(c, -10, -52, 7, 9, ec); hollowEye(c, 10, -52, 7, 9, ec);
+    // brows of grief
+    line(c, -16, -66, -5, -62, OUT, 3); line(c, 16, -66, 5, -62, OUT, 3);
+    c.beginPath(); c.moveTo(-6, -34); c.quadraticCurveTo(0, -38, 6, -34); c.strokeStyle = OUT; c.lineWidth = 3; c.stroke();
+    // endless tears
+    for (const sd of [-1, 1]) for (let k = 0; k < 3; k++) { const p = (t * 0.9 + k / 3 + (sd > 0 ? 0.5 : 0)) % 1; tear(c, sd * 11, -44 + p * 46, 7, P.soul); }
+    // clasped hands
+    c.beginPath(); c.moveTo(-8, -8); c.quadraticCurveTo(0, -26, 8, -8); c.quadraticCurveTo(0, -2, -8, -8); c.closePath(); fs(c, P.ghost, 3.5);
+    c.restore();
+    c.restore();
+  },
+  // Nanny Nocturne — a porcelain governess under a black umbrella, pram of something at her side
+  nanny(c, r, t, b) {
+    const s = r / 78; c.save(); c.scale(s, s);
+    const ph = b.phase || 1, open = b.mouth || 0, reach = b.reach || 0, sw = Math.sin(t * 1.8) * 3;
+    // pram
+    c.save(); c.translate(-62, 30 + Math.sin(t * 6) * 1.5);
+    for (const x of [-20, 20]) { circ(c, x, 30, 12); fs(c, '#2b2333', 4.5); circ(c, x, 30, 4); fs(c, '#8a8598', 2); }
+    tone(c, () => { c.beginPath(); c.moveTo(-32, -6); c.quadraticCurveTo(-34, 22, -16, 22); c.lineTo(22, 22); c.quadraticCurveTo(34, 22, 32, -6); c.closePath(); }, '#3a2a48', '#241a30', 5, -3, -3);
+    c.beginPath(); c.moveTo(-32, -6); c.bezierCurveTo(-34, -40, 6, -44, 10, -6); c.closePath(); fs(c, '#4a3658', 5);
+    ell(c, 18, -6, 12, 6); fs(c, OUT, 0);
+    litEye(c, 13, -6, 2.4, 2.4, ph >= 2 ? P.danger : P.rose); litEye(c, 22, -7, 2.4, 2.4, ph >= 2 ? P.danger : P.rose);
+    line(c, 32, -6, 46, -24, OUT, 4);
+    c.restore();
+    // dress
+    tone(c, () => { raggedRobe(c, 24, 56, -16, 72, 12, t, sw); }, '#251d2e', '#140f1a', 6, -5, -5);
+    // apron
+    tone(c, () => { c.beginPath(); c.moveTo(-18, -10); c.lineTo(18, -10); c.lineTo(26, 62); c.lineTo(-26, 62); c.closePath(); }, P.bone, P.bone2, 4.5, -3, -3);
+    for (let i = 0; i < 4; i++) { circ(c, 0, 6 + i * 13, 3); fs(c, P.crimson, 2); }
+    c.beginPath(); for (let i = 0; i <= 8; i++) c.lineTo(-26 + i * 6.5, 62 + (i % 2) * 5); c.strokeStyle = OUT; c.lineWidth = 3; c.stroke();
+    // puff sleeves + scissor arm
+    for (const sd of [-1, 1]) { ell(c, sd * 28, -8, 14, 12); fs(c, '#3a2a48', 5); }
+    c.save(); c.translate(32, -2); c.rotate(-0.2 - reach * 0.9);
+    line(c, 0, 0, 10, 40 + reach * 34, OUT, 10); line(c, 0, 0, 10, 40 + reach * 34, '#3a2a48', 5);
+    c.translate(10, 44 + reach * 34);
+    const cut = Math.abs(Math.sin(t * (reach > 0 ? 18 : 3))) * 0.4;
+    for (const sd of [-1, 1]) { c.save(); c.rotate(sd * cut); c.beginPath(); c.moveTo(0, 0); c.lineTo(sd * 3, 34); c.lineTo(sd * -2, 34); c.closePath(); fs(c, '#c8ccd8', 3); circ(c, sd * -6, -4, 5); c.strokeStyle = OUT; c.lineWidth = 3.5; c.stroke(); c.restore(); }
+    c.restore();
+    // umbrella arm and umbrella
+    line(c, -30, -8, -40, -40, OUT, 9); line(c, -30, -8, -40, -40, '#3a2a48', 4.5);
+    c.save(); c.translate(-40, -110 + sw);
+    line(c, 0, 0, 0, 72, OUT, 5); line(c, 0, 0, 0, 72, '#6a4a3a', 2.4);
+    c.beginPath(); c.moveTo(-60, 10); c.quadraticCurveTo(-56, -40, 0, -40); c.quadraticCurveTo(56, -40, 60, 10);
+    for (let i = 0; i < 6; i++) c.quadraticCurveTo(60 - i * 20 - 10, 0, 60 - (i + 1) * 20, 10);
+    c.closePath(); fs(c, '#1a1420', 5);
+    for (let i = -2; i <= 2; i++) line(c, 0, -40, i * 24, 6, '#2e2638', 2.4);
+    line(c, 0, -40, 0, -52, OUT, 4);
+    c.restore();
+    // collar
+    c.beginPath(); c.moveTo(-16, -18); c.lineTo(0, -6); c.lineTo(16, -18); c.lineTo(0, -12); c.closePath(); fs(c, P.bone, 3);
+    // porcelain face
+    tone(c, () => { ell(c, 0, -46, 24, 27); }, P.bone, P.bone2, 5, -3, -4);
+    shine(c, -9, -60, 5, 3);
+    hollowEye(c, -9, -48, 6.4, 8, ph >= 2 ? P.danger : null); hollowEye(c, 9, -48, 6.4, 8, ph >= 2 ? P.danger : null);
+    c.beginPath(); c.moveTo(14, -58); c.lineTo(18, -50); c.lineTo(15, -44); c.strokeStyle = OUT; c.lineWidth = 2; c.stroke();
+    // sewn smile that tears open when she sings
+    if (open > 0.15) { ell(c, 0, -32, 11, 3 + open * 9); fs(c, OUT, 0); }
+    c.beginPath(); c.moveTo(-12, -33); c.quadraticCurveTo(0, -26, 12, -33); c.strokeStyle = P.crimson; c.lineWidth = 3; c.stroke();
+    for (let i = 0; i < 5; i++) line(c, -9 + i * 4.5, -34 + Math.abs(i - 2) * 0.6, -9 + i * 4.5, -28.6 + Math.abs(i - 2) * 0.6, OUT, 1.6);
+    blush(c, -16, -38, 4, 2.4); blush(c, 16, -38, 4, 2.4);
+    // bonnet
+    tone(c, () => { c.beginPath(); c.arc(0, -50, 30, Math.PI * 1.02, Math.PI * 1.98); c.quadraticCurveTo(24, -60, 0, -66); c.quadraticCurveTo(-24, -60, -30, -52); c.closePath(); }, '#3a2a48', '#241a30', 5, -2, -3);
+    for (const [x, col] of [[-20, P.rose], [-10, P.lilac], [18, P.rose]]) { circ(c, x, -70, 5); fs(c, col, 2.5); }
+    c.beginPath(); c.moveTo(-24, -36); c.quadraticCurveTo(-30, -16, -22, -4); c.strokeStyle = P.crimson; c.lineWidth = 3; c.stroke();
+    // music-box notes when singing
+    if (open > 0.2) for (let i = 0; i < 3; i++) { const p = (t * 0.8 + i / 3) % 1; c.save(); c.translate(24 + p * 40, -40 - p * 50 + Math.sin(p * 9) * 6); c.globalAlpha = 1 - p; ell(c, 0, 0, 5, 4, -0.4); fs(c, P.lilac, 2); line(c, 4.4, -1, 4.4, -14, OUT, 2); c.restore(); }
+    c.globalAlpha = 1;
+    c.restore();
+  },
+  // The Stitched Cantor — a conductor in crimson with organ pipes for wings and a mouth sewn wide open
+  cantor(c, r, t, b) {
+    const s = r / 75; c.save(); c.scale(s, s);
+    const ph = b.phase || 1, beat = Math.sin(t * 6), sw = Math.sin(t * 2) * 3;
+    // organ pipes
+    for (let i = 0; i < 7; i++) {
+      const sd = i < 3 ? -1 : i > 3 ? 1 : 0, k = Math.abs(i - 3), x = (i - 3) * 20, h = 70 - k * 12;
+      tone(c, () => { rrect(c, x - 8, -40 - h, 16, h + 40, 4); }, '#c9a14a', '#8f6c2a', 4, -2, -2);
+      rrect(c, x - 6, -40 - h + 12, 12, 6, 2); fs(c, OUT, 0);
+      if (ph >= 2) glow(c, x, -40 - h + 15, 18, P.rose, 0.4 + 0.2 * Math.sin(t * 8 + i));
+    }
+    // robe
+    tone(c, () => { raggedRobe(c, 26, 52, -16, 70, 12, t, sw); }, P.crimson, P.blood, 6, -5, -5);
+    c.beginPath(); c.moveTo(-6, -14); c.lineTo(-10 + sw, 70); c.moveTo(6, -14); c.lineTo(10 + sw, 70); c.strokeStyle = P.gold; c.lineWidth = 4; c.stroke();
+    // embroidered crosses on the robe
+    for (const [x, y] of [[-26, 30], [26, 30], [-34, 54], [34, 54]]) { line(c, x, y - 6, x, y + 6, P.gold, 2.6); line(c, x - 4, y - 2, x + 4, y - 2, P.gold, 2.6); }
+    // baton arm (beats time)
+    c.save(); c.translate(26, -10); c.rotate(-1.1 + beat * 0.4);
+    line(c, 0, 0, 0, -42, OUT, 10); line(c, 0, 0, 0, -42, P.bone, 5);
+    circ(c, 0, -44, 6); fs(c, P.bone, 3);
+    line(c, 0, -44, 0, -96, OUT, 5); line(c, 0, -44, 0, -96, P.white, 2.4);
+    c.restore();
+    // other hand open
+    c.save(); c.translate(-28, -10); c.rotate(0.9 - beat * 0.2);
+    line(c, 0, 0, 0, -36, OUT, 10); line(c, 0, 0, 0, -36, P.bone, 5);
+    for (let f = -2; f <= 2; f++) line(c, 0, -38, f * 4, -50, OUT, 3);
+    c.restore();
+    // ruff
+    c.beginPath(); for (let i = 0; i <= 20; i++) { const a = i / 20 * TAU, rr = i % 2 ? 36 : 30; c.lineTo(Math.cos(a) * rr, -18 + Math.sin(a) * rr * 0.32); } c.closePath(); fs(c, P.bone, 4.5);
+    for (let i = 0; i < 10; i++) { const a = i / 10 * TAU; line(c, Math.cos(a) * 12, -18 + Math.sin(a) * 4, Math.cos(a) * 30, -18 + Math.sin(a) * 9.6, P.bone2, 1.4); }
+    // porcelain face
+    tone(c, () => { ell(c, 0, -50, 26, 28); }, P.bone, P.bone2, 5, -3, -4);
+    shine(c, -10, -66, 6, 3.4);
+    const sing = Math.abs(beat);
+    hollowEye(c, -11, -54, 6.6, 8.4, ph >= 2 ? P.rose : null); hollowEye(c, 11, -54, 6.6, 8.4, ph >= 2 ? P.rose : null);
+    // brows pinched in rapture
+    line(c, -17, -66, -6, -63, OUT, 2.6); line(c, 17, -66, 6, -63, OUT, 2.6);
+    // mouth sewn open into an O: a clean ring of red stitches
+    const mr = 7.5 + sing * 2.5;
+    ell(c, 0, -34, mr, mr * 1.1); fs(c, OUT, 0);
+    ell(c, 0, -34, mr + 3.4, (mr + 3.4) * 1.1); c.strokeStyle = P.crimson; c.lineWidth = 1.8; c.stroke();
+    for (let i = 0; i < 10; i++) { const a = i / 10 * TAU; line(c, Math.cos(a) * (mr + 0.5), -34 + Math.sin(a) * (mr + 0.5) * 1.1, Math.cos(a) * (mr + 6), -34 + Math.sin(a) * (mr + 6) * 1.1, P.crimson, 1.6); }
+    blush(c, -18, -42, 4.4, 2.4); blush(c, 18, -42, 4.4, 2.4);
+    // biretta
+    c.beginPath(); c.moveTo(-20, -70); c.lineTo(20, -70); c.lineTo(14, -90); c.lineTo(-14, -90); c.closePath(); fs(c, P.crimson, 4);
+    circ(c, 0, -94, 5); fs(c, P.gold, 2.5);
+    // floating notes
+    for (let i = 0; i < 4; i++) { const p = (t * 0.4 + i / 4) % 1, x = -60 + i * 40 + Math.sin(t + i) * 10, y = -20 - p * 80; c.save(); c.globalAlpha = Math.sin(p * Math.PI); ell(c, x, y, 5, 4, -0.4); fs(c, ph >= 2 ? P.rose : P.bone, 2); line(c, x + 4.4, y - 1, x + 4.4, y - 14, OUT, 2); c.restore(); }
+    c.restore();
+  },
+  // Father Tick — a grandfather clock with a face in its dial, clock-hand arms and a heart for a pendulum
+  tick(c, r, t, b) {
+    const s = r / 78; c.save(); c.scale(s, s);
+    const ph = b.phase || 1, reach = b.reach || 0, sec = Math.floor(t) + Math.min(1, (t % 1) * 6);
+    // feet
+    for (const sd of [-1, 1]) { rrect(c, sd * 26 - 10, 70, 20, 10, 3); fs(c, '#3a2418', 4); }
+    // case
+    tone(c, () => { c.beginPath(); c.moveTo(-30, -10); c.lineTo(30, -10); c.lineTo(36, 72); c.lineTo(-36, 72); c.closePath(); }, '#7a4a2a', '#52301a', 6, -5, -5);
+    // pendulum window
+    rrect(c, -18, 0, 36, 60, 10); fs(c, '#1a1014', 4);
+    c.save(); c.translate(0, 4); c.rotate(Math.sin(t * Math.PI) * 0.35);
+    line(c, 0, 0, 0, 40, P.gold2, 3);
+    // heart bob
+    c.save(); c.translate(0, 44); c.scale(1 + Math.max(0, Math.sin(t * Math.PI * 2)) * 0.12, 1 + Math.max(0, Math.sin(t * Math.PI * 2)) * 0.12);
+    c.beginPath(); c.moveTo(0, 8); c.bezierCurveTo(-14, -2, -8, -12, 0, -5); c.bezierCurveTo(8, -12, 14, -2, 0, 8); c.closePath(); fs(c, ph >= 2 ? P.danger : P.crimson, 3);
+    if (ph >= 2) glow(c, 0, 0, 20, P.danger, 0.5);
+    c.restore(); c.restore();
+    // gold trim
+    for (const y of [-6, 66]) { rrect(c, -34, y - 3, 68, 7, 3); fs(c, P.gold2, 3); }
+    // shoulder gears
+    for (const sd of [-1, 1]) { c.save(); c.translate(sd * 38, -20); c.rotate(t * sd * 1.5); c.beginPath(); for (let i = 0; i < 16; i++) { const a = i / 16 * TAU, rr = i % 2 ? 16 : 12; c.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); } c.closePath(); fs(c, P.gold2, 3.5); circ(c, 0, 0, 5); fs(c, '#52301a', 2.5); c.restore(); }
+    // clock-hand arms
+    for (const sd of [-1, 1]) {
+      c.save(); c.translate(sd * 40, -16); c.rotate(sd * (0.4 + reach * 1.0) + Math.sin(t * 2 + sd) * 0.08);
+      line(c, 0, 0, 0, 52 + reach * 30, OUT, 9); line(c, 0, 0, 0, 52 + reach * 30, P.gold, 4);
+      c.beginPath(); c.moveTo(0, 50 + reach * 30); c.lineTo(-9, 62 + reach * 30); c.lineTo(0, 80 + reach * 30); c.lineTo(9, 62 + reach * 30); c.closePath(); fs(c, P.gold, 4);
+      c.restore();
+    }
+    // hood / pediment
+    tone(c, () => { c.beginPath(); c.moveTo(-46, -30); c.bezierCurveTo(-50, -100, 50, -100, 46, -30); c.closePath(); }, '#7a4a2a', '#52301a', 6, -4, -4);
+    for (const sd of [-1, 1]) { circ(c, sd * 40, -84, 7); fs(c, P.gold2, 3.5); }
+    c.beginPath(); c.moveTo(-10, -96); c.lineTo(0, -112); c.lineTo(10, -96); c.closePath(); fs(c, P.gold2, 3.5);
+    // dial face
+    tone(c, () => { circ(c, 0, -56, 36); }, P.bone, P.bone2, 5, -3, -4);
+    for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; line(c, Math.cos(a) * 28, -56 + Math.sin(a) * 28, Math.cos(a) * 33, -56 + Math.sin(a) * 33, OUT, i % 3 ? 1.8 : 3.4); }
+    shine(c, -16, -76, 8, 4);
+    // face inside the dial
+    hollowEye(c, -12, -58, 7, 9, ph >= 2 ? P.danger : null); hollowEye(c, 12, -58, 7, 9, ph >= 2 ? P.danger : null);
+    if (ph >= 2) { glow(c, -12, -58, 18, P.danger, 0.4); glow(c, 12, -58, 18, P.danger, 0.4); }
+    // hands as moustache and brow
+    c.save(); c.translate(0, -44);
+    c.rotate(sec / 60 * TAU); line(c, 0, 0, 0, -30, OUT, 3); c.restore();
+    c.beginPath(); c.moveTo(-18, -42); c.quadraticCurveTo(-8, -48, 0, -42); c.quadraticCurveTo(8, -48, 18, -42); c.quadraticCurveTo(8, -38, 0, -40); c.quadraticCurveTo(-8, -38, -18, -42); c.closePath(); fs(c, '#3a2a20', 2.5);
+    circ(c, 0, -44, 3.4); fs(c, P.gold, 2);
+    blush(c, -22, -48, 4, 2.4); blush(c, 22, -48, 4, 2.4);
+    c.restore();
+  },
+  // Queen Ninefold — the last flame's enemy: a towering pale queen, nine burning needles in her crown
+  queen(c, r, t, b) {
+    const s = r / 85; c.save(); c.scale(s, s);
+    const ph = b.phase || 1, reach = b.reach || 0, spin = t * 0.25 * (ph >= 3 ? 3 : ph >= 2 ? 1.6 : 1);
+    // needle wheel halo
+    c.save(); c.translate(0, -70); c.rotate(spin);
+    glow(c, 0, 0, 130, P.crimson, 0.25 + (ph - 1) * 0.1);
+    circ(c, 0, 0, 92); c.strokeStyle = OUT; c.lineWidth = 10; c.stroke(); c.strokeStyle = P.crimson; c.lineWidth = 5; c.stroke();
+    circ(c, 0, 0, 76); c.strokeStyle = P.blood; c.lineWidth = 3; c.stroke();
+    for (let i = 0; i < 18; i++) {
+      const a = i / 18 * TAU, l = i % 2 ? 108 : 120;
+      line(c, Math.cos(a) * 92, Math.sin(a) * 92, Math.cos(a) * l, Math.sin(a) * l, OUT, 6);
+      line(c, Math.cos(a) * 92, Math.sin(a) * 92, Math.cos(a) * l, Math.sin(a) * l, '#d6dae6', 2.4);
+    }
+    c.restore();
+    // gown
+    tone(c, () => { c.beginPath(); c.moveTo(-24, -30); c.bezierCurveTo(-46, 10, -70, 50, -84, 96); for (let i = 0; i <= 14; i++) c.lineTo(-84 + i * 12, 96 + ((i % 2) ? -14 : 0) + Math.sin(t * 2.5 + i * 0.8) * 4); c.bezierCurveTo(70, 50, 46, 10, 24, -30); c.closePath(); }, '#2a1730', '#170c1c', 6, -6, -6);
+    // crimson underskirt panel with gold trim
+    c.beginPath(); c.moveTo(-10, -20); c.lineTo(10, -20); c.lineTo(34, 92); c.lineTo(-34, 92); c.closePath(); fs(c, P.crimson, 4.5);
+    for (let i = 0; i < 5; i++) { const y = 0 + i * 20; c.beginPath(); c.moveTo(-6 - i * 5, y); c.lineTo(0, y + 8); c.lineTo(6 + i * 5, y); c.strokeStyle = P.gold; c.lineWidth = 2.4; c.stroke(); }
+    if (!ART_FLASH) { c.globalAlpha = 0.85; ell(c, 0, 94, 70, 8); c.fillStyle = P.blood; c.fill(); c.globalAlpha = 1; }
+    // four arms with needle fingers
+    for (const sd of [-1, 1]) for (const k of [0, 1]) {
+      c.save(); c.translate(sd * 26, -22 + k * 18); c.rotate(-sd * (0.35 + k * 0.45 + reach * (0.9 - k * 0.3)) + Math.sin(t * 1.3 + sd + k) * 0.08);
+      line(c, 0, 0, sd * 8, 54, OUT, 11); line(c, 0, 0, sd * 8, 54, '#d8d0e4', 5.5);
+      for (let f = -2; f <= 2; f++) { line(c, sd * 8, 54, sd * 8 + f * 7, 82 - Math.abs(f) * 4, OUT, 4.4); line(c, sd * 8, 54, sd * 8 + f * 7, 82 - Math.abs(f) * 4, '#d6dae6', 1.8); }
+      c.restore();
+    }
+    // high collar
+    for (const sd of [-1, 1]) { c.beginPath(); c.moveTo(sd * 8, -26); c.quadraticCurveTo(sd * 40, -50, sd * 46, -84); c.quadraticCurveTo(sd * 30, -52, sd * 12, -36); c.closePath(); fs(c, P.crimson, 4); }
+    // face
+    tone(c, () => { c.beginPath(); c.moveTo(-26, -82); c.bezierCurveTo(-30, -40, -12, -24, 0, -24); c.bezierCurveTo(12, -24, 30, -40, 26, -82); c.quadraticCurveTo(0, -100, -26, -82); c.closePath(); }, '#e6dfee', '#b9afc9', 6, -4, -5);
+    shine(c, -11, -80, 6, 3.6);
+    // hair
+    for (const sd of [-1, 1]) { c.beginPath(); c.moveTo(sd * 26, -86); c.quadraticCurveTo(sd * 44, -40, sd * 38, -4); c.lineTo(sd * 28, -40); c.quadraticCurveTo(sd * 26, -62, sd * 20, -76); c.closePath(); fs(c, '#0e0a12', 4); }
+    const ec = ph >= 3 ? '#ffffff' : ph >= 2 ? P.danger : P.rose;
+    litEye(c, -10, -60, 7, 10, ec); litEye(c, 10, -60, 7, 10, ec);
+    for (const [x, l] of [[-11, 18], [9, 13]]) { rrect(c, x - 1.6, -51, 3.2, l, 1.4); fs(c, P.crimson, 0); }
+    c.beginPath(); c.moveTo(-6, -36); c.quadraticCurveTo(0, -33, 6, -36); c.strokeStyle = OUT; c.lineWidth = 2.4; c.stroke();
+    // crown of nine burning needles
+    rrect(c, -26, -96, 52, 11, 4); fs(c, P.gold2, 4);
+    for (let i = 0; i < 9; i++) {
+      const x = -24 + i * 6, h = 28 + (4 - Math.abs(i - 4)) * 9, tx = x * 1.35, ty = -96 - h;
+      line(c, x, -96, tx, ty, OUT, 5.4); line(c, x, -96, tx, ty, '#e0dcea', 2.2);
+      candleFlame(c, tx, ty - 6, i === 4 ? 11 : 8, t, i * 2);
+      glow(c, tx, ty - 8, 18, i === 4 ? P.danger : P.flame, 0.35);
+    }
+    circ(c, 0, -91, 4); fs(c, P.crimson, 2);
+    c.restore();
+  },
+});
 /* ---- data.js ---- */
 
 /* =========================================================================
