@@ -6153,6 +6153,17 @@ function screenGrimoire(c, t) {
 }
 
 /* ------------------------------ BESTIARY ------------------------------ */
+// draws a creature as a flat one-colour silhouette (undiscovered entries), so no colour or detail leaks through
+const _silCv = document.createElement('canvas');
+function drawSilhouette(c, half, draw, col) {
+  const res = 2, n = Math.ceil(half * 2 * res);
+  if (_silCv.width < n) { _silCv.width = n; _silCv.height = n; }
+  const o = _silCv.getContext('2d');
+  o.setTransform(1, 0, 0, 1, 0, 0); o.globalCompositeOperation = 'source-over'; o.globalAlpha = 1; o.clearRect(0, 0, n, n);
+  o.translate(n / 2, n / 2); o.scale(res, res); draw(o);
+  o.setTransform(1, 0, 0, 1, 0, 0); o.globalAlpha = 1; o.globalCompositeOperation = 'source-in'; o.fillStyle = col; o.fillRect(0, 0, n, n); o.globalCompositeOperation = 'source-over';
+  c.drawImage(_silCv, 0, 0, n, n, -half, -half, half * 2, half * 2);
+}
 // every creature you have banished, drawn and named; the rest stay shadows
 function screenBestiary(c, t) {
   drawMenuBG(c, t, 0.6);
@@ -6165,18 +6176,18 @@ function screenBestiary(c, t) {
     const x = x0 + (i % cols) * cw, y = 240 + Math.floor(i / cols) * 168, d = ENEMIES[id], k = seen[id];
     c.save(); c.translate(x, y + Math.sin(t * 2 + i) * 3); const sc = 34 / Math.max(18, d.r); c.scale(1.35 * sc, 1.35 * sc); if (!k) c.globalAlpha = 0.6;
     WorldArt.shadow(c, 0, d.r * 0.9, d.r * 0.9);
-    if (!k) ART_FLASH = '#2a2032';
-    EnemyArt[id](c, d.r, t, { seed: i, look: Math.sin(t + i), face: 1, charge: 0 });
-    ART_FLASH = false; c.restore();
+    const ea = { seed: i, look: Math.sin(t + i), face: 1, charge: 0 };
+    if (k) EnemyArt[id](c, d.r, t, ea); else drawSilhouette(c, d.r * 2.3, o => EnemyArt[id](o, d.r, t, ea), '#3a2d46');
+    c.restore();
     txt(c, k ? d.name : '???', x, y + 62, 19, k ? P.bone : '#6d6077', { lw: 4 });
   });
   const by = 240 + Math.ceil(ids.length / cols) * 168 + 40, bw = 200, bx0 = W / 2 - (bids.length * bw) / 2 + bw / 2;
   bids.forEach((id, i) => {
     const x = bx0 + i * bw, k = seen[id], d = BOSSES[id];
     c.save(); c.translate(x, by); c.scale(0.55, 0.55);
-    if (!k) ART_FLASH = '#2a2032';
-    BossArt[id](c, d.r, t, { phase: 1, state: 'idle', look: 0, face: 1 });
-    ART_FLASH = false; c.restore();
+    const ba = { phase: 1, state: 'idle', look: 0, face: 1 };
+    if (k) BossArt[id](c, d.r, t, ba); else { c.globalAlpha = 0.75; drawSilhouette(c, d.r * 2.5, o => BossArt[id](o, d.r, t, ba), '#3a2d46'); }
+    c.restore();
     txt(c, k ? d.name : '???', x, by + 80, 20, k ? P.gold : '#6d6077', { lw: 4 });
   });
   if (UI.button(c, 'back', 60, H - 110, 220, 64, 'Back', { back: true }) || (Input.backP() && UI.lockT <= 0)) { if (!UI.activated) Sound.play('uiBack'); go('title'); }
