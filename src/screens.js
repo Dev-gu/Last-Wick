@@ -84,7 +84,7 @@ function screenTitle(c, t) {
   drawCharPortrait(c, 'wick', W / 2, 575, 2.1, t);
   if (App.state === 'boot') {
     const a = 0.6 + Math.sin(t * 3) * 0.4; c.globalAlpha = a;
-    txt(c, 'Press any key or click to begin', W / 2, 800, 36, P.bone); c.globalAlpha = 1;
+    txt(c, Input.gp.connected ? 'Press any button to begin' : 'Press any key or click to begin', W / 2, 800, 36, P.bone); c.globalAlpha = 1;
     if (Input.anyPressed || Input.mouse.pressed) { Sound.start(); Music.set('menu'); Sound.play('uiClick'); setStateNow('title'); }
     return;
   }
@@ -181,7 +181,7 @@ function screenStory(c, t) {
   lines.forEach((l, i) => { const a = clamp((st - 0.6 - i * 1.0) / 0.8, 0, 1); c.globalAlpha = a; txt(c, l, W / 2, 450 + i * 58 + (1 - a) * 10, 34, i === lines.length - 1 ? P.flame2 : P.bone, { lw: 6 }); });
   c.globalAlpha = 1;
   if (st > 2) { c.globalAlpha = 0.5 + Math.sin(t * 3) * 0.3; txt(c, 'Press to continue', W / 2, H - 70, 26, P.fog); c.globalAlpha = 1; }
-  if (st > 1 && (Input.confirmP() || Input.mouse.pressed || Input.keyP('Escape'))) { Sound.play('uiClick'); go('chapter'); }
+  if (st > 1 && (Input.confirmP() || Input.mouse.pressed || Input.backP())) { Sound.play('uiClick'); go('chapter'); }
 }
 function screenChapter(c, t) {
   c.fillStyle = '#07040a'; c.fillRect(0, 0, W, H);
@@ -214,7 +214,7 @@ function screenMemory(c, t) {
   L.forEach((l, i) => { const a = clamp((st - 0.6 - i * 1.1) / 0.8, 0, 1); c.globalAlpha = a * a0; txt(c, l, W / 2, 380 + i * 76, i ? 38 : 30, i ? '#2a1a14' : '#7a5a44', { font: i ? FONT_TITLE : FONT_UI, outline: false }); });
   c.globalAlpha = 1;
   if (st > 1.4) { c.globalAlpha = 0.5 + Math.sin(t * 3) * 0.3; txt(c, 'Press to continue', W / 2, H - 70, 26, P.fog); c.globalAlpha = 1; }
-  if (st > 1.2 && (Input.confirmP() || Input.mouse.pressed || Input.keyP('Escape'))) { Sound.play('uiClick'); go('shop', () => { rollShop(); }); }
+  if (st > 1.2 && (Input.confirmP() || Input.mouse.pressed || Input.backP())) { Sound.play('uiClick'); go('shop', () => { rollShop(); }); }
 }
 
 /* ------------------------------ PLAY ------------------------------ */
@@ -235,7 +235,7 @@ function screenPlay(c, t, alpha) {
 }
 function openOverlay(name) {
   App.overlay = name; App.ov = { t: 0 }; UI.reset(); UI.lockT = 0.35;
-  if (name === 'levelup') { App.ov.choices = rollChoices(Math.random() < 0.08 * G.stats.luck + 0.1 ? 4 : 3); Sound.play('levelup'); G.levelQueue--; FX.ring(G.player.x, G.player.y, 10, 300, 0.6, '#b06bff', 10); }
+  if (name === 'levelup') { App.ov.choices = rollChoices(Math.random() < 0.08 * G.stats.luck + 0.1 ? 4 : 3); Sound.play('levelup'); Input.rumble(0.1, 0.35, 140); G.levelQueue--; FX.ring(G.player.x, G.player.y, 10, 300, 0.6, '#b06bff', 10); }
   if (name === 'chest') { const n = G.chestQueue.shift(); App.ov.n = n; App.ov.items = rollChoices(n); App.ov.coins = Math.round((n === 3 ? 30 : 10 + RI(0, 10)) * G.stats.greed); App.ov.applied = false; G.chests++; Save.data.stats.chests++; Sound.play('chest'); }
   if (name === 'pause') Sound.play('uiClick');
 }
@@ -269,8 +269,8 @@ function overlayLevelUp(c, t) {
       },
     })) { applyChoice(o); Sound.play('pick'); FX.burst(G.player.x, G.player.y, 24, { col: info.color, spd: 360, life: 0.6, size: 4 }); closeOverlay(); }
   });
-  if (G.rerolls > 0 && UI.button(c, 'reroll', W / 2 - 150, 790, 300, 60, 'Reroll (' + G.rerolls + ')', { size: 28, hotkey: 'KeyR', icon: 'reroll' })) { G.rerolls--; ov.choices = rollChoices(ov.choices.length); ov.t = 0.1; }
-  txt(c, '1-' + n + ' or click to choose', W / 2, H - 60, 22, '#6d6077', { lw: 3 });
+  if (G.rerolls > 0 && UI.button(c, 'reroll', W / 2 - 150, 790, 300, 60, 'Reroll (' + G.rerolls + ')', { size: 28, hotkey: 'KeyR', pad: 3, icon: 'reroll', sub: Input.usingPad() ? undefined : undefined })) { G.rerolls--; ov.choices = rollChoices(ov.choices.length); ov.t = 0.1; }
+  promptBar(c, [{ pad: 'DP', key: '1-' + n, label: 'Pick' }, { pad: 'A', key: 'Enter', label: 'Choose' }].concat(G.rerolls > 0 ? [{ pad: 'Y', key: 'R', label: 'Reroll' }] : []), W / 2, H - 60, 32);
 }
 function closeOverlay() { App.overlay = null; UI.reset(); }
 function overlayChest(c, t) {
@@ -280,7 +280,7 @@ function overlayChest(c, t) {
   c.save(); c.translate(W / 2, 470);
   if (ov.t < openT) { const sh = ov.t / openT * 8; c.translate(V(-sh, sh), V(-sh, sh)); c.scale(4 + ov.t * 0.5, 4 + ov.t * 0.5); WorldArt.pickup(c, 'chest', 0, 0, 1); if (ov.t > 0.2 && Math.floor(ov.t * 10) % 3 === 0) Sound.play('tick', { pitch: 1 + ov.t }); }
   else {
-    if (!ov.opened) { ov.opened = true; Sound.play('chestOpen'); G.flash = 0.5; G.flashCol = '#ffe4a8'; }
+    if (!ov.opened) { ov.opened = true; Sound.play('chestOpen'); Input.rumble(0.5, 0.7, 350); G.flash = 0.5; G.flashCol = '#ffe4a8'; }
     // light rays
     c.save(); c.translate(0, 230); c.scale(2.6, 2.6); WorldArt.shadow(c, 0, 18, 24);
     c.beginPath(); c.moveTo(-16, -10); c.lineTo(16, -10); c.lineTo(24, -10); c.lineTo(16, 18); c.lineTo(-16, 18); c.lineTo(-24, -10); c.closePath(); fs(c, '#3a1a2a', 4);
@@ -309,7 +309,8 @@ function overlayChest(c, t) {
     const done = ov.t > openT + n * 0.45 + 0.6;
     if (done) {
       txt(c, '+' + ov.coins + ' coins', W / 2, 740, 34, P.gold);
-      if (UI.button(c, 'chestok', W / 2 - 160, 800, 320, 70, 'Continue', { size: 34 })) closeOverlay();
+      if (UI.button(c, 'chestok', W / 2 - 160, 800, 320, 70, 'Continue', { size: 34, pad: 1 })) closeOverlay();
+      promptBar(c, [{ pad: 'A', key: 'Enter', label: 'Continue' }], W / 2, H - 60, 32);
     }
   }
 }
@@ -330,7 +331,7 @@ function overlayPause(c, t) {
     if (UI.button(c, 'ab_no', bx + 210, 610, 300, 70, 'Keep going', { back: true }) || Input.backP()) { App.confirm = null; UI.reset(); }
     return;
   }
-  if (UI.button(c, 'resume', bx, 540, 400, 72, 'Resume', { size: 38 }) || (Input.pauseP() && UI.lockT <= 0)) { closeOverlay(); Sound.play('uiBack'); }
+  if (UI.button(c, 'resume', bx, 540, 400, 72, 'Resume', { size: 38 }) || ((Input.pauseP() || Input.gpP(1)) && UI.lockT <= 0)) { closeOverlay(); Sound.play('uiBack'); }
   if (UI.button(c, 'psettings', bx, 626, 400, 72, 'Settings')) { App.settingsBack = 'play'; go('settings'); }
   if (UI.button(c, 'abandon', bx, 712, 400, 72, 'Abandon Run', { hot: '#5a1a2a' })) { App.confirm = 'abandon'; UI.reset(); }
   txt(c, 'Kills ' + G.kills + '   ·   Coins ' + G.coins + '   ·   Time ' + fmtTime(G.total), W / 2, 850, 26, P.fog);
@@ -588,22 +589,34 @@ function screenSettings(c, t) {
   const aimNames = { auto: 'Auto-target nearest', hybrid: 'Mouse when moved, else auto', mouse: 'Always mouse' };
   toggle('aim', 'Aim', aimNames[S.aim], () => { S.aim = S.aim === 'auto' ? 'hybrid' : S.aim === 'hybrid' ? 'mouse' : 'auto'; Save.write(); });
   toggle('fs', 'Fullscreen', document.fullscreenElement ? 'On' : 'Off', () => { try { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen(); } catch (e) { } });
-  // key rebinding
+  // right column: keyboard rebinding or controller layout
   let ry = 150;
-  txt(c, 'Controls', rx + 260, ry + 20, 36, P.bone, { font: FONT_TITLE }); ry += 60;
-  for (const k of ['up', 'left', 'down', 'right', 'dash']) {
-    const waiting = App.rebind === k;
-    txt(c, k[0].toUpperCase() + k.slice(1), rx + 40, ry + 32, 28, P.bone, { align: 'left' });
-    const keyName = Input.binds[k][0].replace('Key', '').replace('Arrow', '').replace('Left', ' L').replace('Right', ' R');
-    if (UI.button(c, 'rb' + k, rx + 220, ry, 300, 64, waiting ? 'Press a key...' : keyName, { size: 28, hot: waiting ? '#5a2a36' : undefined })) {
-      App.rebind = k;
-      Input.capture = code => { if (code !== 'Escape') { Save.data.settings.binds = Save.data.settings.binds || {}; Save.data.settings.binds[k] = code; Save.applyBinds(); Save.write(); } App.rebind = null; Sound.play('uiClick'); };
+  if (App.ctlTab === undefined) App.ctlTab = Input.usingPad() ? 'pad' : 'kb';
+  if (UI.button(c, 'tabkb', rx + 40, ry, 250, 56, 'Keyboard', { size: 26, fill: App.ctlTab === 'kb' ? '#4a2a3e' : '#221a2a' })) App.ctlTab = 'kb';
+  if (UI.button(c, 'tabpad', rx + 310, ry, 250, 56, 'Controller', { size: 26, fill: App.ctlTab === 'pad' ? '#4a2a3e' : '#221a2a' })) App.ctlTab = 'pad';
+  ry += 76;
+  if (App.ctlTab === 'kb') {
+    for (const k of ['up', 'left', 'down', 'right', 'dash']) {
+      const waiting = App.rebind === k;
+      txt(c, k[0].toUpperCase() + k.slice(1), rx + 40, ry + 32, 28, P.bone, { align: 'left' });
+      const keyName = Input.binds[k][0].replace('Key', '').replace('Arrow', '').replace('Left', ' L').replace('Right', ' R');
+      if (UI.button(c, 'rb' + k, rx + 220, ry, 300, 64, waiting ? 'Press a key...' : keyName, { size: 28, hot: waiting ? '#5a2a36' : undefined })) {
+        App.rebind = k;
+        Input.capture = code => { if (code !== 'Escape') { Save.data.settings.binds = Save.data.settings.binds || {}; Save.data.settings.binds[k] = code; Save.applyBinds(); Save.write(); } App.rebind = null; Sound.play('uiClick'); };
+      }
+      ry += 76;
     }
-    ry += 76;
+    if (UI.button(c, 'rbreset', rx + 220, ry, 300, 56, 'Default keys', { size: 24 })) { Save.data.settings.binds = null; Save.applyBinds(); Save.write(); }
+    ry += 70;
+    txt(c, 'Arrow keys always move. Esc or P pauses.', rx + 260, ry + 10, 20, P.fog, { lw: 3 });
+  } else {
+    const rows = [['LS', 'Move (D-pad too)'], ['RS', 'Aim (overrides auto-aim)'], ['A', 'Dash  ·  RB and RT dash too'], ['Start', 'Pause  ·  B resumes'], ['DP', 'Menus  ·  A choose, B back'], ['Y', 'Reroll a level-up']];
+    rows.forEach(([g, l], i) => { const yy = ry + 22 + i * 46; padGlyph(c, g, rx + 80, yy, 36); txt(c, l, rx + 130, yy + 1, 24, P.bone, { align: 'left', lw: 4 }); });
+    ry += rows.length * 46 + 10;
+    if (UI.button(c, 'rumble', rx + 40, ry, 520, 60, 'Vibration: ' + (S.rumble ? 'On' : 'Off'), { size: 28 })) { S.rumble = !S.rumble; Save.write(); if (S.rumble) Input.rumble(0.4, 0.6, 220); }
+    ry += 72;
+    txt(c, Input.gp.connected ? 'Connected: ' + Input.gp.id.replace(/\s*\(.*$/, '').slice(0, 44) : 'No controller found. Press any button on it.', rx + 300, ry + 6, 20, Input.gp.connected ? '#9fe08f' : P.fog, { lw: 3 });
   }
-  if (UI.button(c, 'rbreset', rx + 220, ry, 300, 56, 'Default keys', { size: 24 })) { Save.data.settings.binds = null; Save.applyBinds(); Save.write(); }
-  ry += 70;
-  txt(c, 'Arrow keys always move. Esc or P pauses.', rx + 260, ry + 10, 20, P.fog, { lw: 3 });
   if (App.settingsBack !== 'play') {
     if (App.confirm === 'reset') {
       txt(c, 'Erase all progress, coins and unlocks?', rx + 260, ry + 70, 24, P.rose);

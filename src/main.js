@@ -93,7 +93,8 @@ function frame(now) {
   let dt = Math.min(0.25, now - (last || now)); last = now;
   App.t += dt;
   fpsT += dt; fpsN++; if (fpsT >= 0.5) { fps = fpsN / fpsT; fpsT = 0; fpsN = 0; }
-  Input.pollGamepad(); Input.updateStickEdges();
+  Input.pollGamepad(); Input.updateStickEdges(); handlePadEvents();
+  Screen.canvas.classList.toggle('padmode', Input.usingPad());
   // transitions
   if (App.next) { App.fade += dt * 4; if (App.fade >= 1) { App.fade = 1; const n = App.next; App.next = null; if (n.fn) n.fn(); setStateNow(n.state); if (n.state === 'play') App.overlay = App.overlay === 'pause' ? 'pause' : null; App.fadeDir = -1; } }
   else if (App.fade > 0) App.fade = Math.max(0, App.fade - dt * 3);
@@ -101,7 +102,7 @@ function frame(now) {
   // gameplay input
   if (App.state === 'play' && G) {
     if (!App.overlay && !App.next) {
-      if (Input.actP('dash') || Input.gpP(0) || Input.gpP(5) || Input.gpP(7)) G.player.dashBuf = 0.12;
+      if (Input.actP('dash') || Input.gpP(0) || Input.gpP(5) || Input.gpP(7)) { G.player.dashBuf = 0.12; if (Input.usingPad()) Input.rumble(0, 0.18, 60); }
       if (Input.pauseP() && !G.dead && !G.won) { openOverlay('pause'); }
       if (DEBUG.on) debugKeys();
     }
@@ -137,6 +138,7 @@ function frame(now) {
   }
   UI.end();
   if (App.state !== 'play') drawToasts(c, t);
+  drawPadToast(c);
   if (App.fade > 0) { c.fillStyle = `rgba(4,2,6,${App.fade})`; c.fillRect(0, 0, W, H); }
   if (DEBUG.overlay) drawDebug(c);
   Screen.end();

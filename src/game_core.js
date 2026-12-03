@@ -40,9 +40,9 @@ function newRun(mode, charId, hard) {
   G.player.hp = G.stats.maxHp;
   loadChapter(0);
   if (!Save.data.seenTutorial) G.hints = [
-    { t: 0.5, text: 'WASD to move', sub: 'Your light is all that keeps the dark away' },
-    { t: 6, text: 'Your weapons fire on their own', sub: Save.data.settings.aim === 'auto' ? 'They lock onto the nearest foe. Just move and dodge' : 'Move the mouse to aim, or let them seek the nearest foe' },
-    { t: 13, text: 'SPACE to dash', sub: 'You cannot be hurt while dashing' },
+    { t: 0.5, text: '{move} to move', sub: 'Your light is all that keeps the dark away' },
+    { t: 6, text: 'Your weapons fire on their own', sub: Save.data.settings.aim === 'auto' ? 'They lock onto the nearest foe. Just move and dodge' : '{aim}' },
+    { t: 13, text: '{dash} to dash', sub: 'You cannot be hurt while dashing' },
     { t: 20, text: 'Gather souls to grow stronger', sub: 'Coins buy relics from the merchant between chapters' },
   ];
 }
@@ -189,7 +189,7 @@ function hurtPlayer(dmg, sx, sy) {
   const d = Math.max(1, Math.round(dmg - G.stats.armor));
   p.hp -= d; p.inv = 0.65; p.hurtT = 0.3;
   G.hurtFlash = 1; G.trauma = Math.min(1, G.trauma + 0.45); G.hitstop = Math.max(G.hitstop, 0.07);
-  Sound.play('hurt');
+  Sound.play('hurt'); Input.rumble(0.45, 0.8, 170);
   FX.text(p.x, p.y - 44, '-' + d, P.danger, 34, true);
   FX.burst(p.x, p.y - 10, 14, { col: P.wax, spd: 260, life: 0.5, size: 4, grav: 600 });
   // shove nearby enemies away for breathing room
@@ -197,13 +197,13 @@ function hurtPlayer(dmg, sx, sy) {
   if (p.hp <= 0) {
     if (G.reviveLeft > 0) {
       G.reviveLeft--; p.hp = Math.round(G.stats.maxHp * 0.5); p.inv = 2.5;
-      FX.banner('RELIT', 'The Second Wick catches', P.flame);
+      FX.banner('RELIT', 'The Second Wick catches', P.flame); Input.rumble(0.6, 0.9, 400);
       FX.ring(p.x, p.y, 20, 420, 0.6, P.flame, 14);
       G.flash = 0.8; G.flashCol = '#ffd27a';
       for (const e of G.enemies) if (dist2(e.x, e.y, p.x, p.y) < 420 * 420) damageEnemy(e, 999 * chapterDef().hp, p.x, p.y, 600, { noCrit: true });
       Sound.play('levelup');
     } else {
-      p.hp = 0; G.dead = true; G.deadT = 0; G.slow = 0.25; G.slowT = 1.8;
+      p.hp = 0; G.dead = true; G.deadT = 0; Input.rumble(1, 1, 700); G.slow = 0.25; G.slowT = 1.8;
       Sound.play('gameOver'); Music.set('none');
       FX.burst(p.x, p.y - 20, 40, { col: P.wax, spd: 380, life: 1, size: 5, grav: 400 });
       FX.smoke(p.x, p.y - 40, 12);

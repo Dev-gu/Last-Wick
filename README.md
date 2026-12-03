@@ -13,7 +13,21 @@ Everything is drawn in code with bold-stroke vector art, and every sound and not
 - **Dash:** Space (you can't be hurt while dashing)
 - **Pause:** Esc or P
 - **Weapons fire on their own.** Each one locks onto the nearest foe, but only when something is inside its range. Melee weapons only swing when a foe is within reach.
-- Gamepad supported (left stick, A confirm, B back, Start pause). Mouse aim can be turned on in Settings.
+- Mouse aim can be turned on in Settings.
+
+### Controller
+Plug in any standard controller (Xbox, PlayStation, Switch Pro) and press a button. Prompts switch to controller buttons automatically.
+
+| Input | Action |
+|---|---|
+| Left stick / D-pad | Move |
+| Right stick | Aim (overrides auto-aim while held) |
+| A, RB or RT | Dash |
+| Start | Pause (B resumes) |
+| D-pad / left stick, A, B | Navigate menus, choose, back |
+| Y | Reroll a level-up |
+
+Vibration can be turned off in Settings > Controller. Unplugging the controller mid-run pauses the game.
 
 ## What's in it
 - **Campaign:** 8 chapters, about 2 hours, each with its own biome, creatures, story whispers, a boss and a page from the gravekeeper's journal. Old Tallow's candle market sits between chapters.

@@ -14,6 +14,7 @@
   html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); }
   canvas { display: block; cursor: default; touch-action: none; }
   canvas.play { cursor: none; }
+  canvas.padmode { cursor: none; }
 </style>
 </head>
 <body>
@@ -115,7 +116,8 @@ const Input = {
   binds: JSON.parse(JSON.stringify(DEFAULT_BINDS)),
   mouse: { x: W / 2, y: H / 2, down: false, pressed: false, released: false, rpressed: false, lastMove: -99, wheel: 0 },
   lastDevice: 'kb', anyPressed: false, capture: null,
-  gp: { connected: false, lx: 0, ly: 0, rx: 0, ry: 0, btn: [], prev: [], pressed: [] },
+  gp: { connected: false, index: -1, id: '', lx: 0, ly: 0, rx: 0, ry: 0, btn: [], prev: [], pressed: [], held: [] },
+  padEvents: [], rumbleUntil: 0, rumbleMag: 0,
   init(canvas) {
     window.addEventListener('keydown', e => {
       if (this.capture) { e.preventDefault(); this.capture(e.code); this.capture = null; return; }
@@ -134,6 +136,9 @@ const Input = {
       this.anyPressed = true; this.lastDevice = 'mouse';
     });
     window.addEventListener('mouseup', e => { if (e.button === 0) { this.mouse.down = false; this.mouse.released = true; } });
+    // controller hot-plug: queued and handled by the main loop (toast, auto-pause)
+    window.addEventListener('gamepadconnected', e => { this.padEvents.push({ on: true, id: e.gamepad.id }); this.lastDevice = 'pad'; });
+    window.addEventListener('gamepaddisconnected', e => { this.padEvents.push({ on: false, id: e.gamepad.id }); });
     canvas.addEventListener('contextmenu', e => e.preventDefault());
     canvas.addEventListener('wheel', e => { this.mouse.wheel += Math.sign(e.deltaY); e.preventDefault(); }, { passive: false });
     // touch: tap acts as a click for menus
@@ -168,14 +173,31 @@ const Input = {
     for (let i = 0; i < gps.length; i++) if (gps[i] && gps[i].connected) { g = gps[i]; break; }
     const gp = this.gp;
     gp.prev = gp.btn; gp.btn = []; gp.pressed = [];
-    if (!g) { gp.connected = false; return; }
-    gp.connected = true;
+    if (!g) { gp.connected = false; gp.index = -1; if (this.lastDevice === 'pad') this.lastDevice = 'kb'; return; }
+    gp.connected = true; gp.index = g.index; gp.id = g.id;
     gp.lx = g.axes[0] || 0; gp.ly = g.axes[1] || 0; gp.rx = g.axes[2] || 0; gp.ry = g.axes[3] || 0;
     for (let i = 0; i < g.buttons.length; i++) {
       gp.btn[i] = g.buttons[i].pressed;
       if (gp.btn[i] && !gp.prev[i]) { gp.pressed[i] = true; this.lastDevice = 'pad'; this.anyPressed = true; }
+      // held d-pad repeats in menus after a short delay
+      if (gp.btn[i] && i >= 12 && i <= 15) { gp.held[i] = (gp.held[i] || 0) + 1; if (gp.held[i] > 24 && (gp.held[i] - 24) % 7 === 0) gp.pressed[i] = true; }
+      else gp.held[i] = 0;
     }
-    if (Math.hypot(gp.lx, gp.ly) > 0.4) this.lastDevice = 'pad';
+    if (Math.hypot(gp.lx, gp.ly) > 0.4 || Math.hypot(gp.rx, gp.ry) > 0.5) this.lastDevice = 'pad';
+  },
+  usingPad() { return this.gp.connected && this.lastDevice === 'pad'; },
+  // dual-motor rumble; weaker requests never cut off a stronger one that is still playing
+  rumble(strong, weak, ms) {
+    try {
+      if (!this.gp.connected || !Save.data.settings.rumble) return;
+      const now = performance.now();
+      if (now < this.rumbleUntil && Math.max(strong, weak) < this.rumbleMag) return;
+      const g = navigator.getGamepads()[this.gp.index], va = g && g.vibrationActuator;
+      if (!va || !va.playEffect) return;
+      this.rumbleUntil = now + ms; this.rumbleMag = Math.max(strong, weak);
+      const r = va.playEffect('dual-rumble', { startDelay: 0, duration: ms, strongMagnitude: clamp(strong, 0, 1), weakMagnitude: clamp(weak, 0, 1) });
+      if (r && r.catch) r.catch(() => { });
+    } catch (e) { }
   },
   // menu-level semantic presses
   navUp() { return this.keyP('ArrowUp') || this.keyP('KeyW') || this.gpP(12) || this.stickEdge('up'); },
@@ -185,11 +207,15 @@ const Input = {
   confirmP() { return this.keyP('Enter') || this.keyP('NumpadEnter') || this.keyP('Space') || this.gpP(0); },
   backP() { return this.keyP('Escape') || this.keyP('Backspace') || this.gpP(1) || this.mouse.rpressed; },
   pauseP() { return this.actP('pause') || this.gpP(9); },
-  _stick: { up: false, down: false, left: false, right: false }, _stickNow: {},
+  _stick: { up: false, down: false, left: false, right: false }, _stickNow: {}, _stickHeld: { up: 0, down: 0, left: 0, right: 0 },
   updateStickEdges() {
-    const gp = this.gp, s = this._stick, n = this._stickNow;
+    const gp = this.gp, s = this._stick, n = this._stickNow, h = this._stickHeld;
     const st = { up: gp.ly < -0.6, down: gp.ly > 0.6, left: gp.lx < -0.6, right: gp.lx > 0.6 };
-    for (const k in st) { n[k] = st[k] && !s[k]; s[k] = st[k]; }
+    for (const k in st) {
+      n[k] = st[k] && !s[k]; s[k] = st[k];
+      h[k] = st[k] ? h[k] + 1 : 0;
+      if (h[k] > 24 && (h[k] - 24) % 7 === 0) n[k] = true;
+    }
   },
   stickEdge(d) { return !!this._stickNow[d]; },
   endFrame() {
@@ -244,7 +270,7 @@ function defaultSave() {
     unlocks: { moth: false, sexton: false, hush: false, endless: false, hard: false, crown: false },
     weaponsUnlocked: { crows: false, needles: false, bell: false, ichor: false },
     stats: { kills: 0, runs: 0, deaths: 0, wins: 0, hardWins: 0, bestChapter: 0, bestEndless: 0, bestLevel: 0, bossKills: 0, coinsEarned: 0, playTime: 0, chests: 0, hardBest: 0 },
-    settings: { master: 0.8, music: 0.5, sfx: 0.8, shake: 1, reduceFx: false, colorblind: false, aim: 'auto', dmgNums: true, binds: null },
+    settings: { master: 0.8, music: 0.5, sfx: 0.8, shake: 1, reduceFx: false, colorblind: false, aim: 'auto', dmgNums: true, binds: null, rumble: true },
     seen: {}, aimV2: false, seenTutorial: false, hardSelected: false, wearCrown: false, lastChar: 'wick',
   };
 }
@@ -2242,9 +2268,9 @@ function newRun(mode, charId, hard) {
   G.player.hp = G.stats.maxHp;
   loadChapter(0);
   if (!Save.data.seenTutorial) G.hints = [
-    { t: 0.5, text: 'WASD to move', sub: 'Your light is all that keeps the dark away' },
-    { t: 6, text: 'Your weapons fire on their own', sub: Save.data.settings.aim === 'auto' ? 'They lock onto the nearest foe. Just move and dodge' : 'Move the mouse to aim, or let them seek the nearest foe' },
-    { t: 13, text: 'SPACE to dash', sub: 'You cannot be hurt while dashing' },
+    { t: 0.5, text: '{move} to move', sub: 'Your light is all that keeps the dark away' },
+    { t: 6, text: 'Your weapons fire on their own', sub: Save.data.settings.aim === 'auto' ? 'They lock onto the nearest foe. Just move and dodge' : '{aim}' },
+    { t: 13, text: '{dash} to dash', sub: 'You cannot be hurt while dashing' },
     { t: 20, text: 'Gather souls to grow stronger', sub: 'Coins buy relics from the merchant between chapters' },
   ];
 }
@@ -2391,7 +2417,7 @@ function hurtPlayer(dmg, sx, sy) {
   const d = Math.max(1, Math.round(dmg - G.stats.armor));
   p.hp -= d; p.inv = 0.65; p.hurtT = 0.3;
   G.hurtFlash = 1; G.trauma = Math.min(1, G.trauma + 0.45); G.hitstop = Math.max(G.hitstop, 0.07);
-  Sound.play('hurt');
+  Sound.play('hurt'); Input.rumble(0.45, 0.8, 170);
   FX.text(p.x, p.y - 44, '-' + d, P.danger, 34, true);
   FX.burst(p.x, p.y - 10, 14, { col: P.wax, spd: 260, life: 0.5, size: 4, grav: 600 });
   // shove nearby enemies away for breathing room
@@ -2399,13 +2425,13 @@ function hurtPlayer(dmg, sx, sy) {
   if (p.hp <= 0) {
     if (G.reviveLeft > 0) {
       G.reviveLeft--; p.hp = Math.round(G.stats.maxHp * 0.5); p.inv = 2.5;
-      FX.banner('RELIT', 'The Second Wick catches', P.flame);
+      FX.banner('RELIT', 'The Second Wick catches', P.flame); Input.rumble(0.6, 0.9, 400);
       FX.ring(p.x, p.y, 20, 420, 0.6, P.flame, 14);
       G.flash = 0.8; G.flashCol = '#ffd27a';
       for (const e of G.enemies) if (dist2(e.x, e.y, p.x, p.y) < 420 * 420) damageEnemy(e, 999 * chapterDef().hp, p.x, p.y, 600, { noCrit: true });
       Sound.play('levelup');
     } else {
-      p.hp = 0; G.dead = true; G.deadT = 0; G.slow = 0.25; G.slowT = 1.8;
+      p.hp = 0; G.dead = true; G.deadT = 0; Input.rumble(1, 1, 700); G.slow = 0.25; G.slowT = 1.8;
       Sound.play('gameOver'); Music.set('none');
       FX.burst(p.x, p.y - 20, 40, { col: P.wax, spd: 380, life: 1, size: 5, grav: 400 });
       FX.smoke(p.x, p.y - 40, 12);
@@ -3161,7 +3187,7 @@ function spawnBoss(id) {
     spawnT: 0, sub: 0, n: 0, dmg: d.dmg * (G.hard ? HARD.dmg : 1) * (G.mode === 'endless' ? 1 + G.total / 600 : 1), dispHp: hp,
   };
   G.bossBanner = { name: d.name, title: d.title, t: 0 };
-  Sound.play('bossRoar'); Music.set('boss');
+  Sound.play('bossRoar'); Music.set('boss'); Input.rumble(0.7, 0.4, 800);
   G.trauma = 0.8;
   addTele({ kind: 'circle', x, y, r: d.r * 1.4, dur: 2.0, soft: true });
   FX.smoke(x, y, 16);
@@ -3175,7 +3201,7 @@ function damageBoss(b, dmg, crit, o) {
   return true;
 }
 function killBoss(b) {
-  b.dead = true; b.hp = 0; G.bossDead = true; G.bossKills++; Save.data.seen[b.id] = true;
+  b.dead = true; b.hp = 0; G.bossDead = true; Input.rumble(1, 0.9, 1000); G.bossKills++; Save.data.seen[b.id] = true;
   Save.data.stats.bossKills++;
   Sound.play('bossDie'); Music.set('menu');
   G.slow = 0.2; G.slowT = 1.6; G.trauma = 1; G.flash = 1; G.flashCol = '#fff'; G.hitstop = 0.25;
@@ -4179,6 +4205,7 @@ const UI = {
       if (inside && m.pressed) act = true;
       if (foc && Input.confirmP() && !o.noKey) act = true;
       if (o.hotkey && Input.keyP(o.hotkey)) act = true;
+      if (o.pad !== undefined && Input.gpP(o.pad)) act = true;
     }
     if (act) {
       if (o.disabled) { Sound.play('deny'); a.p = -0.5; act = false; }
@@ -4270,11 +4297,16 @@ function drawHUD(c, t) {
   const timeShown = G.mode === 'endless' ? G.total : G.time;
   txt(c, fmtTime(timeShown), W - 40, 56, 50, P.bone, { align: 'right', font: FONT_TITLE });
   txt(c, (G.mode === 'endless' ? 'Endless Night · ' : 'Chapter ' + C.num + ' · ') + C.name + (G.hard ? ' · HARD' : ''), W - 40, 96, 22, G.hard ? P.rose : P.fog, { align: 'right' });
-  c.save(); c.translate(W - 176, 132); Icons.skull(c, 26); c.restore();
-  txt(c, String(G.kills), W - 156, 133, 26, P.bone, { align: 'left' });
-  c.save(); c.translate(W - 66, 132); Icons.coin(c, 26); c.restore();
+  // laid out right to left so long kill and coin counts never collide
   G.coinDisp = G.coinDisp === undefined ? G.coins : lerp(G.coinDisp, G.coins, 0.2);
-  txt(c, String(Math.round(G.coinDisp)), W - 84, 133, 26, P.gold, { align: 'right' });
+  const coinStr = String(Math.round(G.coinDisp)), killStr = String(G.kills);
+  c.font = `700 26px ${FONT_UI}`;
+  const coinW = c.measureText(coinStr).width, killW = c.measureText(killStr).width;
+  c.save(); c.translate(W - 56, 132); Icons.coin(c, 26); c.restore();
+  txt(c, coinStr, W - 76, 133, 26, P.gold, { align: 'right' });
+  const killR = W - 76 - coinW - 36;
+  txt(c, killStr, killR, 133, 26, P.bone, { align: 'right' });
+  c.save(); c.translate(killR - killW - 22, 132); Icons.skull(c, 26); c.restore();
   { const D = dread(); txt(c, 'Dread ' + D, W - 40, 168, 22, D > 40 ? P.rose : D > 20 ? P.flame : P.lilac, { align: 'right' }); }
   // boss countdown or boss bar
   if (G.mode !== 'endless' && !G.bossSpawned) {
@@ -4324,7 +4356,7 @@ function drawHUD(c, t) {
       h.shown = (h.shown || 0) + 1 / 60;
       const k = h.shown / 5.5, a = k < 0.1 ? k / 0.1 : k > 0.85 ? (1 - k) / 0.15 : 1;
       c.globalAlpha = a; panel(c, W / 2 - 380, H - 290, 760, 100, { fill: 'rgba(30,20,38,0.92)', r: 18 });
-      txt(c, h.text, W / 2, H - 255, 36, P.flame2); txt(c, h.sub, W / 2, H - 215, 24, P.bone); c.globalAlpha = 1;
+      txt(c, promptStr(h.text), W / 2, H - 255, 36, P.flame2); txt(c, promptStr(h.sub), W / 2, H - 215, 24, P.bone); c.globalAlpha = 1;
       if (k >= 1) { G.hints.shift(); if (!G.hints.length) { Save.data.seenTutorial = true; Save.write(); } }
     }
   }
@@ -4348,6 +4380,101 @@ function drawToasts(c, t) {
     txt(c, to.sub || '', x + 24, y + 80, 17, P.fog, { align: 'left', lw: 3 });
     y += 104;
   }
+}
+
+/* ------------------- controller glyphs and input prompts ------------------- */
+const PAD_COL = { A: '#5fbf5a', B: '#d9564a', X: '#4a8fd9', Y: '#e0b840' };
+// draws one button glyph centered at x,y; returns its width
+function padGlyph(c, b, x, y, s) {
+  c.save(); c.translate(x, y);
+  let w = s;
+  if (PAD_COL[b]) {
+    circ(c, 0, 0, s / 2); c.fillStyle = '#1a1220'; c.fill(); c.lineWidth = 3; c.strokeStyle = PAD_COL[b]; c.stroke();
+    txt(c, b, 0, 1, s * 0.62, PAD_COL[b], { outline: false, font: FONT_UI });
+  } else if (b === 'DP') {
+    const a = s * 0.18, l = s * 0.48;
+    c.beginPath(); c.moveTo(-a, -l); c.lineTo(a, -l); c.lineTo(a, -a); c.lineTo(l, -a); c.lineTo(l, a); c.lineTo(a, a); c.lineTo(a, l); c.lineTo(-a, l); c.lineTo(-a, a); c.lineTo(-l, a); c.lineTo(-l, -a); c.lineTo(-a, -a); c.closePath();
+    c.fillStyle = '#d8ccbb'; c.fill(); c.lineWidth = 3; c.strokeStyle = OUT; c.stroke();
+  } else if (b === 'LS' || b === 'RS') {
+    circ(c, 0, 0, s / 2); c.fillStyle = '#2a2030'; c.fill(); c.lineWidth = 3; c.strokeStyle = '#d8ccbb'; c.stroke();
+    circ(c, 0, 0, s * 0.3); c.fillStyle = '#d8ccbb'; c.fill();
+    txt(c, b[0], 0, 1, s * 0.36, '#2a2030', { outline: false });
+  } else {
+    c.font = `700 ${s * 0.5}px ${FONT_UI}`; w = Math.max(s * 1.25, c.measureText(b).width + s * 0.5);
+    rrect(c, -w / 2, -s * 0.38, w, s * 0.76, s * 0.3); c.fillStyle = '#1a1220'; c.fill(); c.lineWidth = 3; c.strokeStyle = '#d8ccbb'; c.stroke();
+    txt(c, b, 0, 1, s * 0.46, '#d8ccbb', { outline: false });
+  }
+  c.restore();
+  return w;
+}
+// keyboard key cap; returns width
+function keyCap(c, label, x, y, s) {
+  c.font = `700 ${s * 0.5}px ${FONT_UI}`;
+  const w = Math.max(s, c.measureText(label).width + s * 0.55);
+  c.save(); c.translate(x, y);
+  rrect(c, -w / 2, -s / 2 + 3, w, s, 8); c.fillStyle = '#0e0912'; c.fill();
+  rrect(c, -w / 2, -s / 2, w, s - 2, 8); c.fillStyle = '#2e2238'; c.fill(); c.lineWidth = 2.5; c.strokeStyle = '#8a7b94'; c.stroke();
+  txt(c, label, 0, -1, s * 0.48, P.bone, { outline: false });
+  c.restore();
+  return w;
+}
+// a centered row of prompts: items are { pad, key, label }; shows pad glyphs or key caps for the active device
+function promptBar(c, items, cx, y, s) {
+  s = s || 34;
+  const pad = Input.usingPad(), list = items.filter(it => pad ? it.pad : it.key);
+  if (!list.length) return;
+  c.font = `700 ${s * 0.68}px ${FONT_UI}`;
+  const gw = it => { const g = pad ? it.pad : it.key; if (g.length <= 1 || (pad && /^(A|B|X|Y|DP|LS|RS)$/.test(g))) return s; c.font = `700 ${s * 0.5}px ${FONT_UI}`; return Math.max(s * 1.25, c.measureText(g).width + s * 0.55); };
+  const widths = list.map(it => { const g = gw(it); c.font = `700 ${s * 0.68}px ${FONT_UI}`; return g + 10 + c.measureText(it.label).width; });
+  const gap = s * 1.1, total = widths.reduce((a, b) => a + b, 0) + gap * (list.length - 1);
+  let x = cx - total / 2;
+  list.forEach((it, i) => {
+    const g = gw(it);
+    if (pad) padGlyph(c, it.pad, x + g / 2, y, s); else keyCap(c, it.key, x + g / 2, y, s);
+    txt(c, it.label, x + g + 10, y + 1, s * 0.68, P.fog, { align: 'left', lw: 4 });
+    x += widths[i] + gap;
+  });
+}
+// device-aware words for tutorial text: {move} {dash} {aim}
+function promptStr(s) {
+  const pad = Input.usingPad(), bk = n => (Input.binds[n][0] || '').replace('Key', '').replace('Space', 'SPACE');
+  return s.replace('{move}', pad ? 'Left stick' : 'WASD').replace('{dash}', pad ? 'A or RB' : bk('dash'))
+    .replace('{aim}', pad ? 'Tilt the right stick to aim, or let them seek the nearest foe' : 'Move the mouse to aim, or let them seek the nearest foe');
+}
+
+/* ---------------------- controller connect / disconnect ---------------------- */
+const PadToast = { t: 0, on: true, name: '' };
+function handlePadEvents() {
+  while (Input.padEvents.length) {
+    const e = Input.padEvents.shift();
+    PadToast.t = 3; PadToast.on = e.on; PadToast.name = (e.id || 'Controller').replace(/\s*\(.*$/, '').slice(0, 40) || 'Controller';
+    Sound.play(e.on ? 'uiClick' : 'uiBack');
+    if (e.on) Input.rumble(0.3, 0.5, 180);
+    // losing the controller mid-fight pauses the run
+    else if (App.state === 'play' && G && !App.overlay && !G.dead && !G.won && !App.next) openOverlay('pause');
+  }
+}
+function drawPadToast(c) {
+  if (PadToast.t <= 0) return;
+  PadToast.t -= 1 / 60;
+  const k = PadToast.t, a = Math.min(1, k * 3, (3 - k) * 6);
+  const w = 520, x = W / 2 - w / 2, y = 24 - (1 - a) * 80;
+  c.save(); c.globalAlpha = a;
+  panel(c, x, y, w, 76, { fill: '#2a1d2e', r: 16, innerCol: PadToast.on ? 'rgba(120,220,120,0.35)' : 'rgba(240,110,90,0.4)' });
+  c.save(); c.translate(x + 52, y + 38); drawPadIcon(c, 0.55, PadToast.on); c.restore();
+  txt(c, PadToast.on ? 'Controller connected' : 'Controller disconnected', x + 100, y + 28, 26, PadToast.on ? '#9fe08f' : P.rose, { align: 'left', lw: 4 });
+  txt(c, PadToast.name, x + 100, y + 56, 18, P.fog, { align: 'left', lw: 3 });
+  c.restore();
+}
+function drawPadIcon(c, s, ok) {
+  c.save(); c.scale(s, s);
+  c.beginPath(); c.moveTo(-50, -18); c.bezierCurveTo(-30, -30, 30, -30, 50, -18); c.bezierCurveTo(66, 0, 70, 34, 52, 38); c.bezierCurveTo(38, 40, 30, 20, 18, 16);
+  c.lineTo(-18, 16); c.bezierCurveTo(-30, 20, -38, 40, -52, 38); c.bezierCurveTo(-70, 34, -66, 0, -50, -18); c.closePath();
+  fs(c, ok ? '#d8ccbb' : '#8a6b70', 4);
+  c.fillStyle = OUT; c.fillRect(-38, -6, 18, 6); c.fillRect(-32, -12, 6, 18);
+  for (const [bx, by] of [[30, -12], [40, -2], [20, -2], [30, 8]]) { circ(c, bx, by, 4.5); c.fill(); }
+  if (!ok) { c.strokeStyle = P.rose; c.lineWidth = 7; c.beginPath(); c.moveTo(-40, -36); c.lineTo(40, 44); c.stroke(); }
+  c.restore();
 }
 /* ---- screens.js ---- */
 
@@ -4436,7 +4563,7 @@ function screenTitle(c, t) {
   drawCharPortrait(c, 'wick', W / 2, 575, 2.1, t);
   if (App.state === 'boot') {
     const a = 0.6 + Math.sin(t * 3) * 0.4; c.globalAlpha = a;
-    txt(c, 'Press any key or click to begin', W / 2, 800, 36, P.bone); c.globalAlpha = 1;
+    txt(c, Input.gp.connected ? 'Press any button to begin' : 'Press any key or click to begin', W / 2, 800, 36, P.bone); c.globalAlpha = 1;
     if (Input.anyPressed || Input.mouse.pressed) { Sound.start(); Music.set('menu'); Sound.play('uiClick'); setStateNow('title'); }
     return;
   }
@@ -4533,7 +4660,7 @@ function screenStory(c, t) {
   lines.forEach((l, i) => { const a = clamp((st - 0.6 - i * 1.0) / 0.8, 0, 1); c.globalAlpha = a; txt(c, l, W / 2, 450 + i * 58 + (1 - a) * 10, 34, i === lines.length - 1 ? P.flame2 : P.bone, { lw: 6 }); });
   c.globalAlpha = 1;
   if (st > 2) { c.globalAlpha = 0.5 + Math.sin(t * 3) * 0.3; txt(c, 'Press to continue', W / 2, H - 70, 26, P.fog); c.globalAlpha = 1; }
-  if (st > 1 && (Input.confirmP() || Input.mouse.pressed || Input.keyP('Escape'))) { Sound.play('uiClick'); go('chapter'); }
+  if (st > 1 && (Input.confirmP() || Input.mouse.pressed || Input.backP())) { Sound.play('uiClick'); go('chapter'); }
 }
 function screenChapter(c, t) {
   c.fillStyle = '#07040a'; c.fillRect(0, 0, W, H);
@@ -4566,7 +4693,7 @@ function screenMemory(c, t) {
   L.forEach((l, i) => { const a = clamp((st - 0.6 - i * 1.1) / 0.8, 0, 1); c.globalAlpha = a * a0; txt(c, l, W / 2, 380 + i * 76, i ? 38 : 30, i ? '#2a1a14' : '#7a5a44', { font: i ? FONT_TITLE : FONT_UI, outline: false }); });
   c.globalAlpha = 1;
   if (st > 1.4) { c.globalAlpha = 0.5 + Math.sin(t * 3) * 0.3; txt(c, 'Press to continue', W / 2, H - 70, 26, P.fog); c.globalAlpha = 1; }
-  if (st > 1.2 && (Input.confirmP() || Input.mouse.pressed || Input.keyP('Escape'))) { Sound.play('uiClick'); go('shop', () => { rollShop(); }); }
+  if (st > 1.2 && (Input.confirmP() || Input.mouse.pressed || Input.backP())) { Sound.play('uiClick'); go('shop', () => { rollShop(); }); }
 }
 
 /* ------------------------------ PLAY ------------------------------ */
@@ -4587,7 +4714,7 @@ function screenPlay(c, t, alpha) {
 }
 function openOverlay(name) {
   App.overlay = name; App.ov = { t: 0 }; UI.reset(); UI.lockT = 0.35;
-  if (name === 'levelup') { App.ov.choices = rollChoices(Math.random() < 0.08 * G.stats.luck + 0.1 ? 4 : 3); Sound.play('levelup'); G.levelQueue--; FX.ring(G.player.x, G.player.y, 10, 300, 0.6, '#b06bff', 10); }
+  if (name === 'levelup') { App.ov.choices = rollChoices(Math.random() < 0.08 * G.stats.luck + 0.1 ? 4 : 3); Sound.play('levelup'); Input.rumble(0.1, 0.35, 140); G.levelQueue--; FX.ring(G.player.x, G.player.y, 10, 300, 0.6, '#b06bff', 10); }
   if (name === 'chest') { const n = G.chestQueue.shift(); App.ov.n = n; App.ov.items = rollChoices(n); App.ov.coins = Math.round((n === 3 ? 30 : 10 + RI(0, 10)) * G.stats.greed); App.ov.applied = false; G.chests++; Save.data.stats.chests++; Sound.play('chest'); }
   if (name === 'pause') Sound.play('uiClick');
 }
@@ -4621,8 +4748,8 @@ function overlayLevelUp(c, t) {
       },
     })) { applyChoice(o); Sound.play('pick'); FX.burst(G.player.x, G.player.y, 24, { col: info.color, spd: 360, life: 0.6, size: 4 }); closeOverlay(); }
   });
-  if (G.rerolls > 0 && UI.button(c, 'reroll', W / 2 - 150, 790, 300, 60, 'Reroll (' + G.rerolls + ')', { size: 28, hotkey: 'KeyR', icon: 'reroll' })) { G.rerolls--; ov.choices = rollChoices(ov.choices.length); ov.t = 0.1; }
-  txt(c, '1-' + n + ' or click to choose', W / 2, H - 60, 22, '#6d6077', { lw: 3 });
+  if (G.rerolls > 0 && UI.button(c, 'reroll', W / 2 - 150, 790, 300, 60, 'Reroll (' + G.rerolls + ')', { size: 28, hotkey: 'KeyR', pad: 3, icon: 'reroll', sub: Input.usingPad() ? undefined : undefined })) { G.rerolls--; ov.choices = rollChoices(ov.choices.length); ov.t = 0.1; }
+  promptBar(c, [{ pad: 'DP', key: '1-' + n, label: 'Pick' }, { pad: 'A', key: 'Enter', label: 'Choose' }].concat(G.rerolls > 0 ? [{ pad: 'Y', key: 'R', label: 'Reroll' }] : []), W / 2, H - 60, 32);
 }
 function closeOverlay() { App.overlay = null; UI.reset(); }
 function overlayChest(c, t) {
@@ -4632,7 +4759,7 @@ function overlayChest(c, t) {
   c.save(); c.translate(W / 2, 470);
   if (ov.t < openT) { const sh = ov.t / openT * 8; c.translate(V(-sh, sh), V(-sh, sh)); c.scale(4 + ov.t * 0.5, 4 + ov.t * 0.5); WorldArt.pickup(c, 'chest', 0, 0, 1); if (ov.t > 0.2 && Math.floor(ov.t * 10) % 3 === 0) Sound.play('tick', { pitch: 1 + ov.t }); }
   else {
-    if (!ov.opened) { ov.opened = true; Sound.play('chestOpen'); G.flash = 0.5; G.flashCol = '#ffe4a8'; }
+    if (!ov.opened) { ov.opened = true; Sound.play('chestOpen'); Input.rumble(0.5, 0.7, 350); G.flash = 0.5; G.flashCol = '#ffe4a8'; }
     // light rays
     c.save(); c.translate(0, 230); c.scale(2.6, 2.6); WorldArt.shadow(c, 0, 18, 24);
     c.beginPath(); c.moveTo(-16, -10); c.lineTo(16, -10); c.lineTo(24, -10); c.lineTo(16, 18); c.lineTo(-16, 18); c.lineTo(-24, -10); c.closePath(); fs(c, '#3a1a2a', 4);
@@ -4661,7 +4788,8 @@ function overlayChest(c, t) {
     const done = ov.t > openT + n * 0.45 + 0.6;
     if (done) {
       txt(c, '+' + ov.coins + ' coins', W / 2, 740, 34, P.gold);
-      if (UI.button(c, 'chestok', W / 2 - 160, 800, 320, 70, 'Continue', { size: 34 })) closeOverlay();
+      if (UI.button(c, 'chestok', W / 2 - 160, 800, 320, 70, 'Continue', { size: 34, pad: 1 })) closeOverlay();
+      promptBar(c, [{ pad: 'A', key: 'Enter', label: 'Continue' }], W / 2, H - 60, 32);
     }
   }
 }
@@ -4682,7 +4810,7 @@ function overlayPause(c, t) {
     if (UI.button(c, 'ab_no', bx + 210, 610, 300, 70, 'Keep going', { back: true }) || Input.backP()) { App.confirm = null; UI.reset(); }
     return;
   }
-  if (UI.button(c, 'resume', bx, 540, 400, 72, 'Resume', { size: 38 }) || (Input.pauseP() && UI.lockT <= 0)) { closeOverlay(); Sound.play('uiBack'); }
+  if (UI.button(c, 'resume', bx, 540, 400, 72, 'Resume', { size: 38 }) || ((Input.pauseP() || Input.gpP(1)) && UI.lockT <= 0)) { closeOverlay(); Sound.play('uiBack'); }
   if (UI.button(c, 'psettings', bx, 626, 400, 72, 'Settings')) { App.settingsBack = 'play'; go('settings'); }
   if (UI.button(c, 'abandon', bx, 712, 400, 72, 'Abandon Run', { hot: '#5a1a2a' })) { App.confirm = 'abandon'; UI.reset(); }
   txt(c, 'Kills ' + G.kills + '   ·   Coins ' + G.coins + '   ·   Time ' + fmtTime(G.total), W / 2, 850, 26, P.fog);
@@ -4940,22 +5068,34 @@ function screenSettings(c, t) {
   const aimNames = { auto: 'Auto-target nearest', hybrid: 'Mouse when moved, else auto', mouse: 'Always mouse' };
   toggle('aim', 'Aim', aimNames[S.aim], () => { S.aim = S.aim === 'auto' ? 'hybrid' : S.aim === 'hybrid' ? 'mouse' : 'auto'; Save.write(); });
   toggle('fs', 'Fullscreen', document.fullscreenElement ? 'On' : 'Off', () => { try { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen(); } catch (e) { } });
-  // key rebinding
+  // right column: keyboard rebinding or controller layout
   let ry = 150;
-  txt(c, 'Controls', rx + 260, ry + 20, 36, P.bone, { font: FONT_TITLE }); ry += 60;
-  for (const k of ['up', 'left', 'down', 'right', 'dash']) {
-    const waiting = App.rebind === k;
-    txt(c, k[0].toUpperCase() + k.slice(1), rx + 40, ry + 32, 28, P.bone, { align: 'left' });
-    const keyName = Input.binds[k][0].replace('Key', '').replace('Arrow', '').replace('Left', ' L').replace('Right', ' R');
-    if (UI.button(c, 'rb' + k, rx + 220, ry, 300, 64, waiting ? 'Press a key...' : keyName, { size: 28, hot: waiting ? '#5a2a36' : undefined })) {
-      App.rebind = k;
-      Input.capture = code => { if (code !== 'Escape') { Save.data.settings.binds = Save.data.settings.binds || {}; Save.data.settings.binds[k] = code; Save.applyBinds(); Save.write(); } App.rebind = null; Sound.play('uiClick'); };
+  if (App.ctlTab === undefined) App.ctlTab = Input.usingPad() ? 'pad' : 'kb';
+  if (UI.button(c, 'tabkb', rx + 40, ry, 250, 56, 'Keyboard', { size: 26, fill: App.ctlTab === 'kb' ? '#4a2a3e' : '#221a2a' })) App.ctlTab = 'kb';
+  if (UI.button(c, 'tabpad', rx + 310, ry, 250, 56, 'Controller', { size: 26, fill: App.ctlTab === 'pad' ? '#4a2a3e' : '#221a2a' })) App.ctlTab = 'pad';
+  ry += 76;
+  if (App.ctlTab === 'kb') {
+    for (const k of ['up', 'left', 'down', 'right', 'dash']) {
+      const waiting = App.rebind === k;
+      txt(c, k[0].toUpperCase() + k.slice(1), rx + 40, ry + 32, 28, P.bone, { align: 'left' });
+      const keyName = Input.binds[k][0].replace('Key', '').replace('Arrow', '').replace('Left', ' L').replace('Right', ' R');
+      if (UI.button(c, 'rb' + k, rx + 220, ry, 300, 64, waiting ? 'Press a key...' : keyName, { size: 28, hot: waiting ? '#5a2a36' : undefined })) {
+        App.rebind = k;
+        Input.capture = code => { if (code !== 'Escape') { Save.data.settings.binds = Save.data.settings.binds || {}; Save.data.settings.binds[k] = code; Save.applyBinds(); Save.write(); } App.rebind = null; Sound.play('uiClick'); };
+      }
+      ry += 76;
     }
-    ry += 76;
+    if (UI.button(c, 'rbreset', rx + 220, ry, 300, 56, 'Default keys', { size: 24 })) { Save.data.settings.binds = null; Save.applyBinds(); Save.write(); }
+    ry += 70;
+    txt(c, 'Arrow keys always move. Esc or P pauses.', rx + 260, ry + 10, 20, P.fog, { lw: 3 });
+  } else {
+    const rows = [['LS', 'Move (D-pad too)'], ['RS', 'Aim (overrides auto-aim)'], ['A', 'Dash  ·  RB and RT dash too'], ['Start', 'Pause  ·  B resumes'], ['DP', 'Menus  ·  A choose, B back'], ['Y', 'Reroll a level-up']];
+    rows.forEach(([g, l], i) => { const yy = ry + 22 + i * 46; padGlyph(c, g, rx + 80, yy, 36); txt(c, l, rx + 130, yy + 1, 24, P.bone, { align: 'left', lw: 4 }); });
+    ry += rows.length * 46 + 10;
+    if (UI.button(c, 'rumble', rx + 40, ry, 520, 60, 'Vibration: ' + (S.rumble ? 'On' : 'Off'), { size: 28 })) { S.rumble = !S.rumble; Save.write(); if (S.rumble) Input.rumble(0.4, 0.6, 220); }
+    ry += 72;
+    txt(c, Input.gp.connected ? 'Connected: ' + Input.gp.id.replace(/\s*\(.*$/, '').slice(0, 44) : 'No controller found. Press any button on it.', rx + 300, ry + 6, 20, Input.gp.connected ? '#9fe08f' : P.fog, { lw: 3 });
   }
-  if (UI.button(c, 'rbreset', rx + 220, ry, 300, 56, 'Default keys', { size: 24 })) { Save.data.settings.binds = null; Save.applyBinds(); Save.write(); }
-  ry += 70;
-  txt(c, 'Arrow keys always move. Esc or P pauses.', rx + 260, ry + 10, 20, P.fog, { lw: 3 });
   if (App.settingsBack !== 'play') {
     if (App.confirm === 'reset') {
       txt(c, 'Erase all progress, coins and unlocks?', rx + 260, ry + 70, 24, P.rose);
@@ -5090,7 +5230,8 @@ function frame(now) {
   let dt = Math.min(0.25, now - (last || now)); last = now;
   App.t += dt;
   fpsT += dt; fpsN++; if (fpsT >= 0.5) { fps = fpsN / fpsT; fpsT = 0; fpsN = 0; }
-  Input.pollGamepad(); Input.updateStickEdges();
+  Input.pollGamepad(); Input.updateStickEdges(); handlePadEvents();
+  Screen.canvas.classList.toggle('padmode', Input.usingPad());
   // transitions
   if (App.next) { App.fade += dt * 4; if (App.fade >= 1) { App.fade = 1; const n = App.next; App.next = null; if (n.fn) n.fn(); setStateNow(n.state); if (n.state === 'play') App.overlay = App.overlay === 'pause' ? 'pause' : null; App.fadeDir = -1; } }
   else if (App.fade > 0) App.fade = Math.max(0, App.fade - dt * 3);
@@ -5098,7 +5239,7 @@ function frame(now) {
   // gameplay input
   if (App.state === 'play' && G) {
     if (!App.overlay && !App.next) {
-      if (Input.actP('dash') || Input.gpP(0) || Input.gpP(5) || Input.gpP(7)) G.player.dashBuf = 0.12;
+      if (Input.actP('dash') || Input.gpP(0) || Input.gpP(5) || Input.gpP(7)) { G.player.dashBuf = 0.12; if (Input.usingPad()) Input.rumble(0, 0.18, 60); }
       if (Input.pauseP() && !G.dead && !G.won) { openOverlay('pause'); }
       if (DEBUG.on) debugKeys();
     }
@@ -5134,6 +5275,7 @@ function frame(now) {
   }
   UI.end();
   if (App.state !== 'play') drawToasts(c, t);
+  drawPadToast(c);
   if (App.fade > 0) { c.fillStyle = `rgba(4,2,6,${App.fade})`; c.fillRect(0, 0, W, H); }
   if (DEBUG.overlay) drawDebug(c);
   Screen.end();

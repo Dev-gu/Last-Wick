@@ -92,7 +92,8 @@ const Input = {
   binds: JSON.parse(JSON.stringify(DEFAULT_BINDS)),
   mouse: { x: W / 2, y: H / 2, down: false, pressed: false, released: false, rpressed: false, lastMove: -99, wheel: 0 },
   lastDevice: 'kb', anyPressed: false, capture: null,
-  gp: { connected: false, lx: 0, ly: 0, rx: 0, ry: 0, btn: [], prev: [], pressed: [] },
+  gp: { connected: false, index: -1, id: '', lx: 0, ly: 0, rx: 0, ry: 0, btn: [], prev: [], pressed: [], held: [] },
+  padEvents: [], rumbleUntil: 0, rumbleMag: 0,
   init(canvas) {
     window.addEventListener('keydown', e => {
       if (this.capture) { e.preventDefault(); this.capture(e.code); this.capture = null; return; }
@@ -111,6 +112,9 @@ const Input = {
       this.anyPressed = true; this.lastDevice = 'mouse';
     });
     window.addEventListener('mouseup', e => { if (e.button === 0) { this.mouse.down = false; this.mouse.released = true; } });
+    // controller hot-plug: queued and handled by the main loop (toast, auto-pause)
+    window.addEventListener('gamepadconnected', e => { this.padEvents.push({ on: true, id: e.gamepad.id }); this.lastDevice = 'pad'; });
+    window.addEventListener('gamepaddisconnected', e => { this.padEvents.push({ on: false, id: e.gamepad.id }); });
     canvas.addEventListener('contextmenu', e => e.preventDefault());
     canvas.addEventListener('wheel', e => { this.mouse.wheel += Math.sign(e.deltaY); e.preventDefault(); }, { passive: false });
     // touch: tap acts as a click for menus
@@ -145,14 +149,31 @@ const Input = {
     for (let i = 0; i < gps.length; i++) if (gps[i] && gps[i].connected) { g = gps[i]; break; }
     const gp = this.gp;
     gp.prev = gp.btn; gp.btn = []; gp.pressed = [];
-    if (!g) { gp.connected = false; return; }
-    gp.connected = true;
+    if (!g) { gp.connected = false; gp.index = -1; if (this.lastDevice === 'pad') this.lastDevice = 'kb'; return; }
+    gp.connected = true; gp.index = g.index; gp.id = g.id;
     gp.lx = g.axes[0] || 0; gp.ly = g.axes[1] || 0; gp.rx = g.axes[2] || 0; gp.ry = g.axes[3] || 0;
     for (let i = 0; i < g.buttons.length; i++) {
       gp.btn[i] = g.buttons[i].pressed;
       if (gp.btn[i] && !gp.prev[i]) { gp.pressed[i] = true; this.lastDevice = 'pad'; this.anyPressed = true; }
+      // held d-pad repeats in menus after a short delay
+      if (gp.btn[i] && i >= 12 && i <= 15) { gp.held[i] = (gp.held[i] || 0) + 1; if (gp.held[i] > 24 && (gp.held[i] - 24) % 7 === 0) gp.pressed[i] = true; }
+      else gp.held[i] = 0;
     }
-    if (Math.hypot(gp.lx, gp.ly) > 0.4) this.lastDevice = 'pad';
+    if (Math.hypot(gp.lx, gp.ly) > 0.4 || Math.hypot(gp.rx, gp.ry) > 0.5) this.lastDevice = 'pad';
+  },
+  usingPad() { return this.gp.connected && this.lastDevice === 'pad'; },
+  // dual-motor rumble; weaker requests never cut off a stronger one that is still playing
+  rumble(strong, weak, ms) {
+    try {
+      if (!this.gp.connected || !Save.data.settings.rumble) return;
+      const now = performance.now();
+      if (now < this.rumbleUntil && Math.max(strong, weak) < this.rumbleMag) return;
+      const g = navigator.getGamepads()[this.gp.index], va = g && g.vibrationActuator;
+      if (!va || !va.playEffect) return;
+      this.rumbleUntil = now + ms; this.rumbleMag = Math.max(strong, weak);
+      const r = va.playEffect('dual-rumble', { startDelay: 0, duration: ms, strongMagnitude: clamp(strong, 0, 1), weakMagnitude: clamp(weak, 0, 1) });
+      if (r && r.catch) r.catch(() => { });
+    } catch (e) { }
   },
   // menu-level semantic presses
   navUp() { return this.keyP('ArrowUp') || this.keyP('KeyW') || this.gpP(12) || this.stickEdge('up'); },
@@ -162,11 +183,15 @@ const Input = {
   confirmP() { return this.keyP('Enter') || this.keyP('NumpadEnter') || this.keyP('Space') || this.gpP(0); },
   backP() { return this.keyP('Escape') || this.keyP('Backspace') || this.gpP(1) || this.mouse.rpressed; },
   pauseP() { return this.actP('pause') || this.gpP(9); },
-  _stick: { up: false, down: false, left: false, right: false }, _stickNow: {},
+  _stick: { up: false, down: false, left: false, right: false }, _stickNow: {}, _stickHeld: { up: 0, down: 0, left: 0, right: 0 },
   updateStickEdges() {
-    const gp = this.gp, s = this._stick, n = this._stickNow;
+    const gp = this.gp, s = this._stick, n = this._stickNow, h = this._stickHeld;
     const st = { up: gp.ly < -0.6, down: gp.ly > 0.6, left: gp.lx < -0.6, right: gp.lx > 0.6 };
-    for (const k in st) { n[k] = st[k] && !s[k]; s[k] = st[k]; }
+    for (const k in st) {
+      n[k] = st[k] && !s[k]; s[k] = st[k];
+      h[k] = st[k] ? h[k] + 1 : 0;
+      if (h[k] > 24 && (h[k] - 24) % 7 === 0) n[k] = true;
+    }
   },
   stickEdge(d) { return !!this._stickNow[d]; },
   endFrame() {
@@ -221,7 +246,7 @@ function defaultSave() {
     unlocks: { moth: false, sexton: false, hush: false, endless: false, hard: false, crown: false },
     weaponsUnlocked: { crows: false, needles: false, bell: false, ichor: false },
     stats: { kills: 0, runs: 0, deaths: 0, wins: 0, hardWins: 0, bestChapter: 0, bestEndless: 0, bestLevel: 0, bossKills: 0, coinsEarned: 0, playTime: 0, chests: 0, hardBest: 0 },
-    settings: { master: 0.8, music: 0.5, sfx: 0.8, shake: 1, reduceFx: false, colorblind: false, aim: 'auto', dmgNums: true, binds: null },
+    settings: { master: 0.8, music: 0.5, sfx: 0.8, shake: 1, reduceFx: false, colorblind: false, aim: 'auto', dmgNums: true, binds: null, rumble: true },
     seen: {}, aimV2: false, seenTutorial: false, hardSelected: false, wearCrown: false, lastChar: 'wick',
   };
 }

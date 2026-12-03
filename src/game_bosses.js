@@ -32,7 +32,7 @@ function spawnBoss(id) {
     spawnT: 0, sub: 0, n: 0, dmg: d.dmg * (G.hard ? HARD.dmg : 1) * (G.mode === 'endless' ? 1 + G.total / 600 : 1), dispHp: hp,
   };
   G.bossBanner = { name: d.name, title: d.title, t: 0 };
-  Sound.play('bossRoar'); Music.set('boss');
+  Sound.play('bossRoar'); Music.set('boss'); Input.rumble(0.7, 0.4, 800);
   G.trauma = 0.8;
   addTele({ kind: 'circle', x, y, r: d.r * 1.4, dur: 2.0, soft: true });
   FX.smoke(x, y, 16);
@@ -46,7 +46,7 @@ function damageBoss(b, dmg, crit, o) {
   return true;
 }
 function killBoss(b) {
-  b.dead = true; b.hp = 0; G.bossDead = true; G.bossKills++; Save.data.seen[b.id] = true;
+  b.dead = true; b.hp = 0; G.bossDead = true; Input.rumble(1, 0.9, 1000); G.bossKills++; Save.data.seen[b.id] = true;
   Save.data.stats.bossKills++;
   Sound.play('bossDie'); Music.set('menu');
   G.slow = 0.2; G.slowT = 1.6; G.trauma = 1; G.flash = 1; G.flashCol = '#fff'; G.hitstop = 0.25;

@@ -49,6 +49,7 @@ const UI = {
       if (inside && m.pressed) act = true;
       if (foc && Input.confirmP() && !o.noKey) act = true;
       if (o.hotkey && Input.keyP(o.hotkey)) act = true;
+      if (o.pad !== undefined && Input.gpP(o.pad)) act = true;
     }
     if (act) {
       if (o.disabled) { Sound.play('deny'); a.p = -0.5; act = false; }
@@ -140,11 +141,16 @@ function drawHUD(c, t) {
   const timeShown = G.mode === 'endless' ? G.total : G.time;
   txt(c, fmtTime(timeShown), W - 40, 56, 50, P.bone, { align: 'right', font: FONT_TITLE });
   txt(c, (G.mode === 'endless' ? 'Endless Night · ' : 'Chapter ' + C.num + ' · ') + C.name + (G.hard ? ' · HARD' : ''), W - 40, 96, 22, G.hard ? P.rose : P.fog, { align: 'right' });
-  c.save(); c.translate(W - 176, 132); Icons.skull(c, 26); c.restore();
-  txt(c, String(G.kills), W - 156, 133, 26, P.bone, { align: 'left' });
-  c.save(); c.translate(W - 66, 132); Icons.coin(c, 26); c.restore();
+  // laid out right to left so long kill and coin counts never collide
   G.coinDisp = G.coinDisp === undefined ? G.coins : lerp(G.coinDisp, G.coins, 0.2);
-  txt(c, String(Math.round(G.coinDisp)), W - 84, 133, 26, P.gold, { align: 'right' });
+  const coinStr = String(Math.round(G.coinDisp)), killStr = String(G.kills);
+  c.font = `700 26px ${FONT_UI}`;
+  const coinW = c.measureText(coinStr).width, killW = c.measureText(killStr).width;
+  c.save(); c.translate(W - 56, 132); Icons.coin(c, 26); c.restore();
+  txt(c, coinStr, W - 76, 133, 26, P.gold, { align: 'right' });
+  const killR = W - 76 - coinW - 36;
+  txt(c, killStr, killR, 133, 26, P.bone, { align: 'right' });
+  c.save(); c.translate(killR - killW - 22, 132); Icons.skull(c, 26); c.restore();
   { const D = dread(); txt(c, 'Dread ' + D, W - 40, 168, 22, D > 40 ? P.rose : D > 20 ? P.flame : P.lilac, { align: 'right' }); }
   // boss countdown or boss bar
   if (G.mode !== 'endless' && !G.bossSpawned) {
@@ -194,7 +200,7 @@ function drawHUD(c, t) {
       h.shown = (h.shown || 0) + 1 / 60;
       const k = h.shown / 5.5, a = k < 0.1 ? k / 0.1 : k > 0.85 ? (1 - k) / 0.15 : 1;
       c.globalAlpha = a; panel(c, W / 2 - 380, H - 290, 760, 100, { fill: 'rgba(30,20,38,0.92)', r: 18 });
-      txt(c, h.text, W / 2, H - 255, 36, P.flame2); txt(c, h.sub, W / 2, H - 215, 24, P.bone); c.globalAlpha = 1;
+      txt(c, promptStr(h.text), W / 2, H - 255, 36, P.flame2); txt(c, promptStr(h.sub), W / 2, H - 215, 24, P.bone); c.globalAlpha = 1;
       if (k >= 1) { G.hints.shift(); if (!G.hints.length) { Save.data.seenTutorial = true; Save.write(); } }
     }
   }
@@ -218,4 +224,99 @@ function drawToasts(c, t) {
     txt(c, to.sub || '', x + 24, y + 80, 17, P.fog, { align: 'left', lw: 3 });
     y += 104;
   }
+}
+
+/* ------------------- controller glyphs and input prompts ------------------- */
+const PAD_COL = { A: '#5fbf5a', B: '#d9564a', X: '#4a8fd9', Y: '#e0b840' };
+// draws one button glyph centered at x,y; returns its width
+function padGlyph(c, b, x, y, s) {
+  c.save(); c.translate(x, y);
+  let w = s;
+  if (PAD_COL[b]) {
+    circ(c, 0, 0, s / 2); c.fillStyle = '#1a1220'; c.fill(); c.lineWidth = 3; c.strokeStyle = PAD_COL[b]; c.stroke();
+    txt(c, b, 0, 1, s * 0.62, PAD_COL[b], { outline: false, font: FONT_UI });
+  } else if (b === 'DP') {
+    const a = s * 0.18, l = s * 0.48;
+    c.beginPath(); c.moveTo(-a, -l); c.lineTo(a, -l); c.lineTo(a, -a); c.lineTo(l, -a); c.lineTo(l, a); c.lineTo(a, a); c.lineTo(a, l); c.lineTo(-a, l); c.lineTo(-a, a); c.lineTo(-l, a); c.lineTo(-l, -a); c.lineTo(-a, -a); c.closePath();
+    c.fillStyle = '#d8ccbb'; c.fill(); c.lineWidth = 3; c.strokeStyle = OUT; c.stroke();
+  } else if (b === 'LS' || b === 'RS') {
+    circ(c, 0, 0, s / 2); c.fillStyle = '#2a2030'; c.fill(); c.lineWidth = 3; c.strokeStyle = '#d8ccbb'; c.stroke();
+    circ(c, 0, 0, s * 0.3); c.fillStyle = '#d8ccbb'; c.fill();
+    txt(c, b[0], 0, 1, s * 0.36, '#2a2030', { outline: false });
+  } else {
+    c.font = `700 ${s * 0.5}px ${FONT_UI}`; w = Math.max(s * 1.25, c.measureText(b).width + s * 0.5);
+    rrect(c, -w / 2, -s * 0.38, w, s * 0.76, s * 0.3); c.fillStyle = '#1a1220'; c.fill(); c.lineWidth = 3; c.strokeStyle = '#d8ccbb'; c.stroke();
+    txt(c, b, 0, 1, s * 0.46, '#d8ccbb', { outline: false });
+  }
+  c.restore();
+  return w;
+}
+// keyboard key cap; returns width
+function keyCap(c, label, x, y, s) {
+  c.font = `700 ${s * 0.5}px ${FONT_UI}`;
+  const w = Math.max(s, c.measureText(label).width + s * 0.55);
+  c.save(); c.translate(x, y);
+  rrect(c, -w / 2, -s / 2 + 3, w, s, 8); c.fillStyle = '#0e0912'; c.fill();
+  rrect(c, -w / 2, -s / 2, w, s - 2, 8); c.fillStyle = '#2e2238'; c.fill(); c.lineWidth = 2.5; c.strokeStyle = '#8a7b94'; c.stroke();
+  txt(c, label, 0, -1, s * 0.48, P.bone, { outline: false });
+  c.restore();
+  return w;
+}
+// a centered row of prompts: items are { pad, key, label }; shows pad glyphs or key caps for the active device
+function promptBar(c, items, cx, y, s) {
+  s = s || 34;
+  const pad = Input.usingPad(), list = items.filter(it => pad ? it.pad : it.key);
+  if (!list.length) return;
+  c.font = `700 ${s * 0.68}px ${FONT_UI}`;
+  const gw = it => { const g = pad ? it.pad : it.key; if (g.length <= 1 || (pad && /^(A|B|X|Y|DP|LS|RS)$/.test(g))) return s; c.font = `700 ${s * 0.5}px ${FONT_UI}`; return Math.max(s * 1.25, c.measureText(g).width + s * 0.55); };
+  const widths = list.map(it => { const g = gw(it); c.font = `700 ${s * 0.68}px ${FONT_UI}`; return g + 10 + c.measureText(it.label).width; });
+  const gap = s * 1.1, total = widths.reduce((a, b) => a + b, 0) + gap * (list.length - 1);
+  let x = cx - total / 2;
+  list.forEach((it, i) => {
+    const g = gw(it);
+    if (pad) padGlyph(c, it.pad, x + g / 2, y, s); else keyCap(c, it.key, x + g / 2, y, s);
+    txt(c, it.label, x + g + 10, y + 1, s * 0.68, P.fog, { align: 'left', lw: 4 });
+    x += widths[i] + gap;
+  });
+}
+// device-aware words for tutorial text: {move} {dash} {aim}
+function promptStr(s) {
+  const pad = Input.usingPad(), bk = n => (Input.binds[n][0] || '').replace('Key', '').replace('Space', 'SPACE');
+  return s.replace('{move}', pad ? 'Left stick' : 'WASD').replace('{dash}', pad ? 'A or RB' : bk('dash'))
+    .replace('{aim}', pad ? 'Tilt the right stick to aim, or let them seek the nearest foe' : 'Move the mouse to aim, or let them seek the nearest foe');
+}
+
+/* ---------------------- controller connect / disconnect ---------------------- */
+const PadToast = { t: 0, on: true, name: '' };
+function handlePadEvents() {
+  while (Input.padEvents.length) {
+    const e = Input.padEvents.shift();
+    PadToast.t = 3; PadToast.on = e.on; PadToast.name = (e.id || 'Controller').replace(/\s*\(.*$/, '').slice(0, 40) || 'Controller';
+    Sound.play(e.on ? 'uiClick' : 'uiBack');
+    if (e.on) Input.rumble(0.3, 0.5, 180);
+    // losing the controller mid-fight pauses the run
+    else if (App.state === 'play' && G && !App.overlay && !G.dead && !G.won && !App.next) openOverlay('pause');
+  }
+}
+function drawPadToast(c) {
+  if (PadToast.t <= 0) return;
+  PadToast.t -= 1 / 60;
+  const k = PadToast.t, a = Math.min(1, k * 3, (3 - k) * 6);
+  const w = 520, x = W / 2 - w / 2, y = 24 - (1 - a) * 80;
+  c.save(); c.globalAlpha = a;
+  panel(c, x, y, w, 76, { fill: '#2a1d2e', r: 16, innerCol: PadToast.on ? 'rgba(120,220,120,0.35)' : 'rgba(240,110,90,0.4)' });
+  c.save(); c.translate(x + 52, y + 38); drawPadIcon(c, 0.55, PadToast.on); c.restore();
+  txt(c, PadToast.on ? 'Controller connected' : 'Controller disconnected', x + 100, y + 28, 26, PadToast.on ? '#9fe08f' : P.rose, { align: 'left', lw: 4 });
+  txt(c, PadToast.name, x + 100, y + 56, 18, P.fog, { align: 'left', lw: 3 });
+  c.restore();
+}
+function drawPadIcon(c, s, ok) {
+  c.save(); c.scale(s, s);
+  c.beginPath(); c.moveTo(-50, -18); c.bezierCurveTo(-30, -30, 30, -30, 50, -18); c.bezierCurveTo(66, 0, 70, 34, 52, 38); c.bezierCurveTo(38, 40, 30, 20, 18, 16);
+  c.lineTo(-18, 16); c.bezierCurveTo(-30, 20, -38, 40, -52, 38); c.bezierCurveTo(-70, 34, -66, 0, -50, -18); c.closePath();
+  fs(c, ok ? '#d8ccbb' : '#8a6b70', 4);
+  c.fillStyle = OUT; c.fillRect(-38, -6, 18, 6); c.fillRect(-32, -12, 6, 18);
+  for (const [bx, by] of [[30, -12], [40, -2], [20, -2], [30, 8]]) { circ(c, bx, by, 4.5); c.fill(); }
+  if (!ok) { c.strokeStyle = P.rose; c.lineWidth = 7; c.beginPath(); c.moveTo(-40, -36); c.lineTo(40, 44); c.stroke(); }
+  c.restore();
 }
