@@ -91,8 +91,9 @@ function screenTitle(c, t) {
   const bx = W / 2 - 210, bw = 420, bh = 64; let y = 650;
   if (UI.button(c, 'play', bx, y, bw, bh, 'Play', { size: 40, hot: '#5a2a36' })) go('select'); y += 76;
   if (UI.button(c, 'shrine', bx, y, bw, bh, 'Wax Shrine', { sub: '' })) go('shrine'); y += 76;
-  if (UI.button(c, 'grim', bx, y, 204, bh, 'Grimoire', { size: 30 })) go('grimoire');
-  if (UI.button(c, 'best', bx + 216, y, 204, bh, 'Bestiary', { size: 30 })) go('bestiary'); y += 76;
+  if (UI.button(c, 'grim', bx, y, 132, bh, 'Grimoire', { size: 27 })) go('grimoire');
+  if (UI.button(c, 'best', bx + 144, y, 132, bh, 'Bestiary', { size: 27 })) go('bestiary');
+  if (UI.button(c, 'lore', bx + 288, y, 132, bh, 'Lore', { size: 30 })) openLore(null, 'title'); y += 76;
   if (UI.button(c, 'set', bx, y, 204, bh, 'Settings', { size: 30 })) { App.settingsBack = 'title'; go('settings'); }
   if (UI.button(c, 'cred', bx + 216, y, 204, bh, 'Credits', { size: 30 })) go('credits');
   c.save(); c.translate(70, H - 44); Icons.coin(c, 30); c.restore();
@@ -547,33 +548,176 @@ function drawSilhouette(c, half, draw, col) {
   o.setTransform(1, 0, 0, 1, 0, 0); o.globalAlpha = 1; o.globalCompositeOperation = 'source-in'; o.fillStyle = col; o.fillRect(0, 0, n, n); o.globalCompositeOperation = 'source-over';
   c.drawImage(_silCv, 0, 0, n, n, -half, -half, half * 2, half * 2);
 }
-// every creature you have banished, drawn and named; the rest stay shadows
+// every creature you have banished, drawn and named; the rest stay shadows. Pick one to read its lore.
 function screenBestiary(c, t) {
   drawMenuBG(c, t, 0.6);
-  txt(c, 'Bestiary', W / 2, 80, 80, P.bone, { font: FONT_TITLE, lw: 10 });
+  txt(c, 'Bestiary', W / 2, 70, 76, P.bone, { font: FONT_TITLE, lw: 10 });
   const seen = Save.data.seen, ids = Object.keys(ENEMIES).filter(k => ENEMIES[k].xp > 0), bids = Object.keys(BOSSES);
   const known = ids.filter(k => seen[k]).length + bids.filter(k => seen[k]).length;
-  txt(c, known + ' of ' + (ids.length + bids.length) + ' known', W / 2, 140, 26, P.fog);
+  txt(c, known + ' of ' + (ids.length + bids.length) + ' known', W / 2, 124, 26, P.fog);
+  if (!App.next && App.bestFocus != null) { UI.focus = App.bestFocus; App.bestFocus = null; }
+  let pick = null;
+  const tile = (id, key, x, y, w, h, drawFn, name, nameCol, k) => {
+    if (UI.button(c, 'bt_' + id, x - w / 2, y - h / 2, w, h, '', { silent: true, draw: (c, w2, h2, foc) => {
+      if (foc) { rrect(c, -w2 / 2, -h2 / 2, w2, h2, 18); c.fillStyle = 'rgba(255,170,80,0.10)'; c.fill(); c.strokeStyle = 'rgba(255,190,110,0.55)'; c.lineWidth = 3; c.stroke(); }
+      drawFn(c, foc);
+      txt(c, k ? name : '???', 0, h2 / 2 - 18, 19, k ? nameCol : '#6d6077', { lw: 4 });
+    } }) && k) { Sound.play('uiClick'); pick = key; }
+  };
   const cols = 11, cw = 160, x0 = W / 2 - (cols * cw) / 2 + cw / 2;
   ids.forEach((id, i) => {
-    const x = x0 + (i % cols) * cw, y = 240 + Math.floor(i / cols) * 168, d = ENEMIES[id], k = seen[id];
-    c.save(); c.translate(x, y + Math.sin(t * 2 + i) * 3); const sc = 34 / Math.max(18, d.r); c.scale(1.35 * sc, 1.35 * sc); if (!k) c.globalAlpha = 0.6;
-    WorldArt.shadow(c, 0, d.r * 0.9, d.r * 0.9);
-    const ea = { seed: i, look: Math.sin(t + i), face: 1, charge: 0 };
-    if (k) EnemyArt[id](c, d.r, t, ea); else drawSilhouette(c, d.r * 2.3, o => EnemyArt[id](o, d.r, t, ea), '#3a2d46');
-    c.restore();
-    txt(c, k ? d.name : '???', x, y + 62, 19, k ? P.bone : '#6d6077', { lw: 4 });
+    const x = x0 + (i % cols) * cw, y = 220 + Math.floor(i / cols) * 158, d = ENEMIES[id], k = seen[id];
+    tile(id, 'e_' + id, x, y, 152, 152, (c) => {
+      c.save(); c.translate(0, -12 + Math.sin(t * 2 + i) * 3); const sc = 34 / Math.max(18, d.r); c.scale(1.3 * sc, 1.3 * sc); if (!k) c.globalAlpha = 0.6;
+      WorldArt.shadow(c, 0, d.r * 0.9, d.r * 0.9);
+      const ea = { seed: i, look: Math.sin(t + i), face: 1, charge: 0 };
+      if (k) EnemyArt[id](c, d.r, t, ea); else drawSilhouette(c, d.r * 2.3, o => EnemyArt[id](o, d.r, t, ea), '#3a2d46');
+      c.restore();
+    }, d.name, P.bone, k);
   });
-  const by = 240 + Math.ceil(ids.length / cols) * 168 + 40, bw = 200, bx0 = W / 2 - (bids.length * bw) / 2 + bw / 2;
+  const by = 220 + Math.ceil(ids.length / cols) * 158 + 20, bw = 200, bx0 = W / 2 - (bids.length * bw) / 2 + bw / 2;
   bids.forEach((id, i) => {
     const x = bx0 + i * bw, k = seen[id], d = BOSSES[id];
-    c.save(); c.translate(x, by); c.scale(0.55, 0.55);
-    const ba = { phase: 1, state: 'idle', look: 0, face: 1 };
-    if (k) BossArt[id](c, d.r, t, ba); else { c.globalAlpha = 0.75; drawSilhouette(c, d.r * 2.5, o => BossArt[id](o, d.r, t, ba), '#3a2d46'); }
-    c.restore();
-    txt(c, k ? d.name : '???', x, by + 80, 20, k ? P.gold : '#6d6077', { lw: 4 });
+    tile(id, 'b_' + id, x, by, 190, 180, (c) => {
+      c.save(); c.translate(0, -18); c.scale(0.52, 0.52);
+      const ba = { phase: 1, state: 'idle', look: 0, face: 1 };
+      if (k) BossArt[id](c, d.r, t, ba); else { c.globalAlpha = 0.75; drawSilhouette(c, d.r * 2.5, o => BossArt[id](o, d.r, t, ba), '#3a2d46'); }
+      c.restore();
+    }, d.name, P.gold, k);
   });
+  // lore for whichever creature is in focus
+  const all = ids.map(id => ({ id, boss: false })).concat(bids.map(id => ({ id, boss: true }))), f = all[UI.focus];
+  const px = 320, py = by + 104, pw = W - px - 60, ph = H - py - 22;
+  panel(c, px, py, pw, ph, { fill: '#1c1424', r: 16 });
+  if (f) {
+    const k = seen[f.id], d = f.boss ? BOSSES[f.id] : ENEMIES[f.id];
+    if (k) {
+      txt(c, d.name, px + 30, py + 32, 34, f.boss ? P.gold : P.bone, { align: 'left', font: FONT_TITLE, lw: 6 });
+      c.font = '700 34px ' + FONT_TITLE; const nw = c.measureText(d.name).width;
+      txt(c, f.boss ? d.title : (LORE_HABITS[d.ai] || ''), px + 30 + nw + 24, py + 34, 22, P.flame2, { align: 'left', lw: 4 });
+      const body = f.boss ? LORE_BOSSES[f.id] : LORE_CREATURES[f.id];
+      const lines = wrapText(c, body, pw - 60, 24), maxL = Math.floor((ph - 74) / 31);
+      lines.slice(0, maxL).forEach((l, j) => txt(c, j === maxL - 1 && lines.length > maxL ? l + ' ...' : l, px + 30, py + 74 + j * 31, 24, P.bone, { align: 'left', lw: 4 }));
+      promptBar(c, [{ pad: 'A', key: 'Enter', label: 'Read in Lore' }], px + pw - 150, py + 32, 28);
+    } else {
+      txt(c, '???', px + 30, py + 32, 34, '#6d6077', { align: 'left', font: FONT_TITLE, lw: 6 });
+      txt(c, f.boss ? 'Lay it to rest to learn its story.' : 'Banish one to learn more about it.', px + 30, py + 74, 24, P.fog, { align: 'left', lw: 4 });
+    }
+  } else txt(c, 'Pick a creature to read about it.', px + 30, py + ph / 2, 24, P.fog, { align: 'left', lw: 4 });
   if (UI.button(c, 'back', 60, H - 110, 220, 64, 'Back', { back: true }) || (Input.backP() && UI.lockT <= 0)) { if (!UI.activated) Sound.play('uiBack'); go('title'); }
+  else if (pick) openLore(pick, 'bestiary');
+}
+
+/* ------------------------------ LORE ------------------------------ */
+// The codex: every page of Gloam's story, unlocked as you play. Tabs on top, pages on the left, the page on the right.
+const LORE_LIST = { x: 60, y: 232, w: 500, h: 718, row: 62 };
+function openLore(key, back) {
+  const L = App.lore || (App.lore = { tab: 0, sel: 0, scroll: 0, sy: 0 });
+  if (key) { // jump straight to one page, e.g. from the Bestiary
+    LORE_TABS.forEach((tb, ti) => { const k = loreEntries(tb.id).findIndex(e => e.key === key); if (k >= 0) { L.tab = ti; L.sel = k; } });
+  }
+  L.back = back || 'title'; L.focusPending = true; L.snap = true;
+  if (back === 'bestiary') App.bestFocus = UI.focus;
+  go('lore');
+}
+function loreArt(c, e, size, t, sil) {
+  const a = e.art, open = e.open, small = size < 80;
+  c.save();
+  if (a.kind === 'icon') { if (!open) c.globalAlpha = 0.35; Icons[a.id](c, size * (small ? 0.85 : 0.62), t); }
+  else if (a.kind === 'pickup') { const s = size / (small ? 30 : 44); c.scale(s, s); WorldArt.pickup(c, a.id, t, 0, 1); }
+  else if (a.kind === 'char') drawCharPortrait(c, a.id, 0, size * 0.16, size / 80, t, !open);
+  else if (a.kind === 'place') {
+    const ch = CHAPTERS[a.id];
+    c.globalCompositeOperation = 'lighter'; c.globalAlpha = open ? 0.55 : 0.15; c.drawImage(glowSprite('rgba(255,140,60,1)'), -size * 0.55, -size * 0.55, size * 1.1, size * 1.1);
+    c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
+    txt(c, ch.num, 0, 0, size * 0.5, open ? P.bone : '#5d5066', { font: FONT_TITLE, lw: Math.max(4, size * 0.06) });
+  } else if (a.kind === 'enemy') {
+    const d = ENEMIES[a.id], sc = size / (small ? 2.7 : 2.4) / Math.max(18, d.r); c.scale(sc, sc);
+    const ea = { seed: 3, look: Math.sin(t), face: 1, charge: 0 };
+    if (open) { WorldArt.shadow(c, 0, d.r * 0.9, d.r * 0.9); EnemyArt[a.id](c, d.r, t, ea); }
+    else drawSilhouette(c, d.r * 2.3, o => EnemyArt[a.id](o, d.r, t, ea), sil || '#3a2d46');
+  } else if (a.kind === 'boss') {
+    const d = BOSSES[a.id], sc = size / (small ? 2.6 : 3.4) / d.r; c.translate(0, small ? 0 : size * 0.08); c.scale(sc, sc);
+    const ba = { phase: 1, state: 'idle', look: 0, face: 1 };
+    if (open) BossArt[a.id](c, d.r, t, ba); else drawSilhouette(c, d.r * 2.5, o => BossArt[a.id](o, d.r, t, ba), sil || '#3a2d46');
+  }
+  c.restore();
+}
+function screenLore(c, t) {
+  drawMenuBG(c, t, 0.62);
+  const L = App.lore || (App.lore = { tab: 0, sel: 0, scroll: 0, sy: 0, back: 'title' });
+  txt(c, 'Lore', W / 2, 70, 76, P.bone, { font: FONT_TITLE, lw: 10 });
+  // page counts across every tab
+  let all = 0, found = 0; const tabs = LORE_TABS.map(tb => { const es = loreEntries(tb.id); all += es.length; const f = es.filter(e => e.open).length; found += f; return { es, f }; });
+  txt(c, found + ' of ' + all + ' pages found', W / 2, 122, 24, P.fog, { lw: 4 });
+  // tabs (LB/RB or Q/E to flip)
+  const NT = LORE_TABS.length, tw = 214, tg = 12, tx0 = W / 2 - (NT * tw + (NT - 1) * tg) / 2, ty = 150;
+  let newTab = -1;
+  LORE_TABS.forEach((tb, i) => {
+    const on = L.tab === i;
+    if (UI.button(c, 'lt_' + tb.id, tx0 + i * (tw + tg), ty, tw, 58, '', { draw: (c, w, h, foc) => {
+      panel(c, -w / 2, -h / 2, w, h, { fill: on ? '#4a2a3e' : foc ? '#3a2838' : '#241a2e', r: 14, innerCol: on ? 'rgba(255,170,80,0.55)' : undefined });
+      if (foc) { rrect(c, -w / 2 - 5, -h / 2 - 5, w + 10, h + 10, 18); c.strokeStyle = 'rgba(255,190,110,0.6)'; c.lineWidth = 3; c.stroke(); }
+      txt(c, tb.name, 0, -6, 27, on ? '#fff1d6' : P.bone, { lw: 5 });
+      txt(c, tabs[i].f + '/' + tabs[i].es.length, 0, 17, 15, on ? P.flame2 : P.fog, { lw: 3 });
+    } })) newTab = i;
+  });
+  const prevT = Input.gpP(4) || Input.keyP('KeyQ'), nextT = Input.gpP(5) || Input.keyP('KeyE');
+  if (UI.lockT <= 0 && (prevT || nextT)) { newTab = (L.tab + (nextT ? 1 : NT - 1)) % NT; Sound.play('uiHover'); }
+  if (Input.usingPad()) { padGlyph(c, 'LB', tx0 - 44, ty + 29, 34); padGlyph(c, 'RB', tx0 + NT * (tw + tg) - tg + 44, ty + 29, 34); }
+  else { keyCap(c, 'Q', tx0 - 40, ty + 29, 30); keyCap(c, 'E', tx0 + NT * (tw + tg) - tg + 40, ty + 29, 30); }
+  if (newTab >= 0 && newTab !== L.tab) { L.tab = newTab; L.sel = 0; L.scroll = 0; L.snap = true; L.focusPending = true; }
+  const es = tabs[L.tab].es;
+  if (L.sel >= es.length) L.sel = 0;
+  // the page list (scrolls; only rows inside the list can be clicked)
+  const LL = LORE_LIST, base = UI.items.length;
+  if (L.focusPending) { UI.focus = base + L.sel; L.focusPending = false; }
+  const fIdx = UI.focus - base; if (fIdx >= 0 && fIdx < es.length && fIdx !== L.sel) { L.sel = fIdx; L.follow = true; }
+  const maxScroll = Math.max(0, es.length * LL.row - 8 - LL.h);
+  const m = Input.mouse;
+  if (m.wheel && m.x >= LL.x && m.x <= LL.x + LL.w && m.y >= LL.y && m.y <= LL.y + LL.h) L.scroll += m.wheel * LL.row * 2;
+  if (L.follow || L.snap) { const sy = L.sel * LL.row; if (sy < L.scroll) L.scroll = sy; if (sy + LL.row > L.scroll + LL.h) L.scroll = sy + LL.row - LL.h; L.follow = false; }
+  L.scroll = clamp(L.scroll, 0, maxScroll);
+  if (L.snap) { L.sy = L.scroll; L.snap = false; } else L.sy = lerp(L.sy, L.scroll, 0.3);
+  panel(c, LL.x - 12, LL.y - 12, LL.w + 24, LL.h + 24, { fill: '#160f1c', r: 18 });
+  c.save(); rrect(c, LL.x - 6, LL.y - 6, LL.w + 12, LL.h + 12, 14); c.clip();
+  es.forEach((e, i) => {
+    const y = LL.y + i * LL.row - L.sy, vis = y + LL.row > LL.y - 10 && y < LL.y + LL.h + 10, chosen = L.sel === i;
+    if (UI.button(c, 'le_' + e.key, LL.x, y, LL.w, LL.row - 8, '', { clip: [LL.y, LL.y + LL.h], silent: true, draw: (c, w, h, foc) => {
+      if (!vis) return;
+      panel(c, -w / 2, -h / 2, w, h, { fill: chosen ? '#3a2234' : '#241a2e', r: 12, shadow: false, innerCol: chosen ? 'rgba(255,170,80,0.5)' : undefined });
+      if (foc) { rrect(c, -w / 2 - 3, -h / 2 - 3, w + 6, h + 6, 14); c.strokeStyle = P.flame; c.globalAlpha = 0.6; c.lineWidth = 3; c.stroke(); c.globalAlpha = 1; }
+      c.save(); c.translate(-w / 2 + 34, 0); if (e.open || e.art.kind !== 'icon') loreArt(c, e, 46, t, '#4a3d58'); else Icons.lock(c, 28); c.restore();
+      txt(c, e.open ? e.name : '???', -w / 2 + 70, 1, 25, e.open ? (chosen ? '#fff1d6' : P.bone) : '#6d6077', { align: 'left', lw: 4 });
+    } })) { L.sel = i; }
+  });
+  c.restore();
+  if (maxScroll > 0) { // scroll bar
+    const bh = LL.h * LL.h / (LL.h + maxScroll), by = LL.y + (LL.h - bh) * (L.sy / maxScroll);
+    rrect(c, LL.x + LL.w + 2, LL.y, 6, LL.h, 3); c.fillStyle = 'rgba(255,255,255,0.06)'; c.fill();
+    rrect(c, LL.x + LL.w + 2, by, 6, bh, 3); c.fillStyle = 'rgba(255,190,110,0.5)'; c.fill();
+  }
+  // the page itself
+  const e = es[L.sel], px = 610, py = 220, pw = W - px - 60, ph = H - py - 40;
+  panel(c, px, py, pw, ph, { fill: '#1c1424', r: 20 });
+  for (let k = 0; k < 3; k++) { c.globalAlpha = 0.05; line(c, px + 30, py + 296 + k * 6, px + pw - 30, py + 296 + k * 6, P.bone, 2); } c.globalAlpha = 1;
+  c.save(); c.translate(px + 170, py + 150 + Math.sin(t * 2) * 4); loreArt(c, e, 230, t); c.restore();
+  const tx = px + 330, tmax = pw - 370;
+  if (e.open) {
+    const nameSize = e.name.length > 18 ? 58 : 68;
+    txt(c, e.name, tx, py + 110, nameSize, L.tab === 4 ? P.gold : P.bone, { align: 'left', font: FONT_TITLE, lw: 9 });
+    wrapText(c, e.sub || '', tmax, 26).slice(0, 2).forEach((l, k) => txt(c, l, tx, py + 175 + k * 32, 26, P.flame2, { align: 'left', lw: 4 }));
+    let y = py + 340; const bw = pw - 100;
+    wrapText(c, e.text, bw, 30).forEach(l => { txt(c, l, px + 50, y, 30, P.bone, { align: 'left', lw: 4 }); y += 42; });
+    if (e.quote) { y += 16; wrapText(c, 'Last words: "' + e.quote + '"', bw, 27).forEach(l => { txt(c, l, px + 50, y, 27, P.gold, { align: 'left', lw: 4 }); y += 38; }); }
+    (e.extra || []).forEach(x => { y += 16; wrapText(c, x, bw, 25).forEach(l => { txt(c, l, px + 50, y, 25, P.lilac, { align: 'left', lw: 4 }); y += 34; }); });
+  } else {
+    txt(c, '???', tx, py + 110, 68, '#6d6077', { align: 'left', font: FONT_TITLE, lw: 9 });
+    txt(c, 'This page is still lost in the dark.', tx, py + 175, 26, P.fog, { align: 'left', lw: 4 });
+    c.save(); c.translate(px + 80, py + 360); Icons.lock(c, 44); c.restore();
+    if (e.hint) wrapText(c, 'To find it: ' + e.hint, pw - 200, 30).forEach((l, k) => txt(c, l, px + 120, py + 360 + k * 40, 30, P.fog, { align: 'left', lw: 4 }));
+  }
+  if (UI.button(c, 'back', 60, H - 110, 220, 64, 'Back', { back: true }) || (Input.backP() && UI.lockT <= 0)) { if (!UI.activated) Sound.play('uiBack'); go(L.back || 'title'); }
 }
 
 /* ------------------------------ SETTINGS ------------------------------ */

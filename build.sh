@@ -1,7 +1,7 @@
 #!/bin/sh
 # Concatenate sources (in load order) into a single playable index.html
 cd "$(dirname "$0")"
-ORDER="engine audio art_chars art_bosses art_world art_new art_v3 art_v3_bosses data game_core game_weapons game_bosses render ui screens main"
+ORDER="engine audio art_chars art_bosses art_world art_new art_v3 art_v3_bosses data lore game_core game_weapons game_bosses render ui screens main"
 : > /tmp/lw_bundle.js
 for f in $ORDER; do echo "/* ---- $f.js ---- */" >> /tmp/lw_bundle.js; cat src/$f.js | sed "s/^'use strict';$//" >> /tmp/lw_bundle.js; done
 python3 - <<'PY'

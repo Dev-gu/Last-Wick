@@ -39,7 +39,7 @@ const UI = {
     const idx = this.items.length;
     this.items.push({ id, x, y, w, h, disabled: o.disabled });
     const m = Input.mouse;
-    const inside = m.x >= x && m.x <= x + w && m.y >= y && m.y <= y + h;
+    const inside = m.x >= x && m.x <= x + w && m.y >= y && m.y <= y + h && (!o.clip || (m.y >= o.clip[0] && m.y <= o.clip[1]));
     if (inside && (performance.now() / 1000 - m.lastMove < 0.05 || m.pressed) && this.focus !== idx) { this.focus = idx; Sound.play('uiHover'); }
     const foc = this.focus === idx;
     const a = this.anim[id] || (this.anim[id] = { h: 0, p: 0 });

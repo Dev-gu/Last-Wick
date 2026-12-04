@@ -136,6 +136,7 @@ function frame(now) {
     case 'shrine': screenShrine(c, t); break;
     case 'grimoire': screenGrimoire(c, t); break;
     case 'bestiary': screenBestiary(c, t); break;
+    case 'lore': screenLore(c, t); break;
     case 'settings': screenSettings(c, t); break;
     case 'credits': screenCredits(c, t); break;
     case 'gallery': screenGallery(c, t); break;
