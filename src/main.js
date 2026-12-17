@@ -151,6 +151,7 @@ function frame(now) {
   if (App.fade > 0) { c.fillStyle = `rgba(4,2,6,${App.fade})`; c.fillRect(0, 0, W, H); }
   if (DEBUG.overlay) drawDebug(c);
   Screen.end();
+  RunSave.tick(performance.now() / 1000);
   Input.endFrame();
 }
 function debugKeys() {
