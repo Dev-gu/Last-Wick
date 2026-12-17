@@ -271,7 +271,7 @@ function defaultSave() {
     weaponsUnlocked: { crows: false, needles: false, bell: false, ichor: false },
     stats: { kills: 0, runs: 0, deaths: 0, wins: 0, hardWins: 0, bestChapter: 0, bestEndless: 0, bestLevel: 0, bossKills: 0, coinsEarned: 0, playTime: 0, chests: 0, hardBest: 0 },
     settings: { master: 0.8, music: 0.5, sfx: 0.8, shake: 1, camFollow: true, reduceFx: false, colorblind: false, aim: 'auto', dmgNums: true, binds: null, rumble: true },
-    seen: {}, aimV2: false, seenTutorial: false, hardSelected: false, wearCrown: false, lastChar: 'wick',
+    seen: {}, run: null, aimV2: false, seenTutorial: false, hardSelected: false, wearCrown: false, lastChar: 'wick',
   };
 }
 // ---- Accounts (profiles) ----
@@ -3792,7 +3792,7 @@ function hurtPlayer(dmg, sx, sy) {
       for (const e of G.enemies) if (dist2(e.x, e.y, p.x, p.y) < 420 * 420) damageEnemy(e, 999 * chapterDef().hp, p.x, p.y, 600, { noCrit: true });
       Sound.play('levelup');
     } else {
-      p.hp = 0; G.dead = true; G.deadT = 0; Input.rumble(1, 1, 700); G.slow = 0.25; G.slowT = 1.8;
+      p.hp = 0; G.dead = true; G.deadT = 0; RunSave.clear(); // a death ends the run for good Input.rumble(1, 1, 700); G.slow = 0.25; G.slowT = 1.8;
       Sound.play('gameOver'); Music.set('none');
       FX.burst(p.x, p.y - 20, 40, { col: P.wax, spd: 380, life: 1, size: 5, grav: 400 });
       FX.smoke(p.x, p.y - 40, 12);
@@ -6069,7 +6069,18 @@ function screenTitle(c, t) {
     return;
   }
   const bx = W / 2 - 210, bw = 420, bh = 64; let y = 650;
-  if (UI.button(c, 'play', bx, y, bw, bh, 'Play', { size: 40, hot: '#5a2a36' })) go('select'); y += 76;
+  if (RunSave.has()) {
+    y = 628;
+    const desc = RunSave.describe();
+    if (UI.button(c, 'continue', bx, y, bw, 84, '', { hot: '#5a2a36', draw: (c, w, h, foc) => {
+      panel(c, -w / 2, -h / 2, w, h, { fill: foc ? '#5a2a36' : '#3a2234', r: 16, stroke: OUT, innerCol: 'rgba(255,190,110,0.4)' });
+      if (foc) { c.globalAlpha = 0.5 + Math.sin(performance.now() / 200) * 0.2; rrect(c, -w / 2 - 5, -h / 2 - 5, w + 10, h + 10, 20); c.strokeStyle = P.flame; c.lineWidth = 3; c.stroke(); c.globalAlpha = 1; }
+      txt(c, 'Continue', 0, -12, 38, foc ? '#fff1d6' : P.bone);
+      txt(c, desc, 0, 24, 19, P.flame2, { lw: 4 });
+    } })) RunSave.resume();
+    y += 96;
+    if (UI.button(c, 'play', bx, y, bw, bh, 'New Run', { size: 36 })) go('select'); y += 76;
+  } else { if (UI.button(c, 'play', bx, y, bw, bh, 'Play', { size: 40, hot: '#5a2a36' })) go('select'); y += 76; }
   if (UI.button(c, 'shrine', bx, y, bw, bh, 'Wax Shrine', { sub: '' })) go('shrine'); y += 76;
   if (UI.button(c, 'grim', bx, y, 132, bh, 'Grimoire', { size: 27 })) go('grimoire');
   if (UI.button(c, 'best', bx + 144, y, 132, bh, 'Bestiary', { size: 27 })) go('bestiary');
@@ -6146,6 +6157,7 @@ function screenSelect(c, t) {
     if (UI.button(c, 'crown', W / 2 - 630, 760, 300, 54, 'Crown: ' + (Save.data.wearCrown ? 'Worn' : 'Off'), { size: 26 })) { Save.data.wearCrown = !Save.data.wearCrown; Save.write(); }
   }
   if (UI.button(c, 'back', 60, H - 110, 220, 64, 'Back', { back: true }) || (Input.backP() && UI.lockT <= 0)) { if (!UI.activated) Sound.play('uiBack'); go('title'); }
+  if (RunSave.has()) txt(c, 'This replaces your saved run (' + RunSave.describe() + ')', W / 2, 975, 22, P.rose, { lw: 4 });
   if (UI.button(c, 'begin', W / 2 - 200, 860, 400, 90, 'Light the Wick', { size: 42, hot: '#6a2a2a', glow: P.flame2 })) {
     Save.data.lastChar = sel.char; Save.write();
     startRun(sel.mode, sel.char, sel.hard && hardOk);
@@ -6153,6 +6165,7 @@ function screenSelect(c, t) {
 }
 function startRun(mode, ch, hard) {
   App.lastRun = { mode, ch, hard };
+  RunSave.clear();
   go(mode === 'campaign' ? 'story' : 'chapter', () => { FX.clear(); newRun(mode, ch, hard); });
 }
 
@@ -6314,12 +6327,14 @@ function overlayPause(c, t) {
     if (UI.button(c, 'ab_no', bx + 210, 610, 300, 70, 'Keep going', { back: true }) || Input.backP()) { App.confirm = null; UI.reset(); }
     return;
   }
-  if (UI.button(c, 'resume', bx, 540, 400, 72, 'Resume', { size: 38 }) || ((Input.pauseP() || Input.gpP(1)) && UI.lockT <= 0)) { closeOverlay(); Sound.play('uiBack'); }
-  if (UI.button(c, 'psettings', bx, 626, 400, 72, 'Settings')) { App.settingsBack = 'play'; go('settings'); }
-  if (UI.button(c, 'abandon', bx, 712, 400, 72, 'Abandon Run', { hot: '#5a1a2a' })) { App.confirm = 'abandon'; UI.reset(); }
-  txt(c, 'Kills ' + G.kills + '   ·   Coins ' + G.coins + '   ·   Time ' + fmtTime(G.total), W / 2, 850, 26, P.fog);
+  if (UI.button(c, 'resume', bx, 520, 400, 68, 'Resume', { size: 38 }) || ((Input.pauseP() || Input.gpP(1)) && UI.lockT <= 0)) { closeOverlay(); Sound.play('uiBack'); }
+  if (UI.button(c, 'psettings', bx, 598, 400, 68, 'Settings')) { App.settingsBack = 'play'; go('settings'); }
+  if (UI.button(c, 'psave', bx, 676, 400, 68, 'Save & Quit', { size: 34 })) { RunSave.save(); App.overlay = null; go('title', () => { Music.set('menu'); toast('Run saved', 'Choose Continue on the title screen', 'SAVED'); }); }
+  if (UI.button(c, 'abandon', bx, 754, 400, 68, 'Abandon Run', { hot: '#5a1a2a' })) { App.confirm = 'abandon'; UI.reset(); }
+  txt(c, 'Kills ' + G.kills + '   ·   Coins ' + G.coins + '   ·   Time ' + fmtTime(G.total), W / 2, 858, 26, P.fog);
   const Sx = G.stats, pct = v => (v >= 1 ? '+' : '') + Math.round((v - 1) * 100) + '%';
-  txt(c, 'Damage ' + pct(Sx.might) + '   ·   Range ' + pct(Sx.range) + '   ·   Area ' + pct(Sx.area) + '   ·   Cooldowns ' + pct(Sx.cdMul) + '   ·   Armor ' + Sx.armor + '   ·   Dread ' + dreadShown(), W / 2, 900, 24, P.lilac);
+  txt(c, 'Damage ' + pct(Sx.might) + '   ·   Range ' + pct(Sx.range) + '   ·   Area ' + pct(Sx.area) + '   ·   Cooldowns ' + pct(Sx.cdMul) + '   ·   Armor ' + Sx.armor + '   ·   Dread ' + dreadShown(), W / 2, 902, 24, P.lilac);
+  txt(c, 'Your run saves on its own. Close the game any time and Continue later.', W / 2, 946, 20, P.fog, { lw: 3 });
 }
 
 /* ------------------------------ SHOP ------------------------------ */
@@ -6396,6 +6411,7 @@ function screenShop(c, t) {
 /* ------------------------------ RESULTS ------------------------------ */
 function endRun(won) {
   if (G.ended) return; G.ended = true;
+  Save.data.run = null;
   const S = Save.data, st = S.stats;
   S.coins += G.coins; st.coinsEarned += G.coinsEarned;
   st.kills += G.kills; st.runs++; if (won) { st.wins++; if (G.hard) st.hardWins++; } else st.deaths++;
@@ -6901,6 +6917,109 @@ function screenGallery(c, t) {
   const props = Object.keys(PROP_DEF);
   props.forEach((k, i) => WorldArt.prop(c, { kind: k, x: 80 + i * 80, y: 900, tilt: 0, hit: 0 }, t));
 }
+/* ---- runsave.js ---- */
+
+/* =========================================================================
+   RUN SAVE — keeps the run in progress inside the account's save, so it can
+   be continued after closing the tab (and travels with transfer codes).
+   A death, a finished campaign or abandoning the run deletes it at once.
+   Resuming restores the build, the chapter clock and the boss's health; the
+   crowd of foes on screen is not kept and refills from the chapter's spawns.
+   ========================================================================= */
+const RUN_SAVE_V = 1;
+const RunSave = {
+  lastT: 0,
+  // the run can be saved only while it is alive and we are inside it
+  live() {
+    if (!G || G.ended || G.dead || G.won || G.abandoned) return false;
+    return ['story', 'chapter', 'play', 'memory', 'shop'].includes(App.state) || (App.state === 'settings' && App.settingsBack === 'play');
+  },
+  snapshot() {
+    const p = G.player, cleared = App.state === 'memory' || App.state === 'shop' || (G.leaving && !App.next) || (App.next && App.next.state === 'memory');
+    let levelQueue = G.levelQueue; const chestQueue = G.chestQueue.slice();
+    // an open level-up or unopened chest is given back, not lost
+    if (App.overlay === 'levelup') levelQueue++;
+    if (App.overlay === 'chest' && !App.ov.applied && App.ov.n) chestQueue.unshift(App.ov.n);
+    const b = G.boss;
+    return {
+      v: RUN_SAVE_V, at: Date.now(), phase: cleared ? 'shop' : 'play',
+      mode: G.mode, hard: G.hard, charId: G.charId, chapter: G.chapter, endlessCycle: G.endlessCycle,
+      time: G.time, evIdx: G.evIdx, total: G.total, kills: G.kills, coins: G.coins, coinsEarned: G.coinsEarned,
+      level: G.level, xp: G.xp, levelQueue, chestQueue, rerolls: G.rerolls, reviveLeft: G.reviveLeft,
+      weapons: G.weapons.map(w => [w.id, w.lvl]), relics: Object.assign({}, G.relics), bonusHp: G.bonusHp || 0,
+      hp: p.hp, x: p.x, y: p.y, chests: G.chests, bestHit: G.bestHit, dmgDealt: G.dmgDealt, bossKills: G.bossKills, elitesKilled: G.elitesKilled,
+      over: G.over || 1, overGoal: G.overGoal || 1, pressure: G.pressure || 0,
+      bossSpawned: G.bossSpawned, bossDead: G.bossDead, bossHp: b && !b.dead ? b.hp / b.maxHp : 1, endlessNext: !!G.endlessNext,
+      shop: cleared && App.shop ? JSON.parse(JSON.stringify(App.shop)) : null,
+    };
+  },
+  save() {
+    if (!this.live()) return false;
+    try { Save.data.run = this.snapshot(); Save.write(); return true; } catch (e) { return false; }
+  },
+  clear() { if (Save.data.run) { Save.data.run = null; Save.write(); } },
+  // called every frame: autosave every few seconds
+  tick(now) { if (now - this.lastT > 4) { this.lastT = now; this.save(); } },
+  has() { const r = Save.data.run; return !!(r && r.v === RUN_SAVE_V && CHARACTERS[r.charId] && (r.mode === 'campaign' || r.mode === 'endless')); },
+  describe() {
+    const r = Save.data.run, ch = CHARACTERS[r.charId].name;
+    const where = r.mode === 'endless' ? 'Endless Night · ' + fmtTime(r.total) : 'Chapter ' + CHAPTERS[Math.min(r.chapter + (r.phase === 'shop' ? 1 : 0), CHAPTERS.length - 1)].num;
+    return ch + ' · ' + where + ' · Level ' + r.level + (r.hard ? ' · Hard' : '');
+  },
+  resume() {
+    if (!this.has()) return false;
+    const r = Save.data.run;
+    App.lastRun = { mode: r.mode, ch: r.charId, hard: r.hard };
+    const build = () => {
+      FX.clear();
+      newRun(r.mode, r.charId, r.hard);
+      G.hints = [];
+      const num = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
+      Object.assign(G, {
+        total: num(r.total, 0), kills: num(r.kills, 0), coins: num(r.coins, 0), coinsEarned: num(r.coinsEarned, 0),
+        level: num(r.level, 1), xp: num(r.xp, 0), levelQueue: num(r.levelQueue, 0), chestQueue: Array.isArray(r.chestQueue) ? r.chestQueue.filter(n => n === 1 || n === 3) : [],
+        rerolls: num(r.rerolls, 1), reviveLeft: num(r.reviveLeft, 0), bonusHp: num(r.bonusHp, 0), endlessCycle: num(r.endlessCycle, 0),
+        chests: num(r.chests, 0), bestHit: num(r.bestHit, 0), dmgDealt: num(r.dmgDealt, 0), bossKills: num(r.bossKills, 0), elitesKilled: num(r.elitesKilled, 0),
+        over: num(r.over, 1), overGoal: num(r.overGoal, 1), pressure: num(r.pressure, 0),
+      });
+      G.xpNext = xpFor(G.level);
+      G.weapons = [];
+      for (const [id, lvl] of r.weapons || []) if (WEAPONS[id]) { addWeapon(id, true); const w = G.weapons[G.weapons.length - 1]; w.lvl = clamp(lvl | 0, 1, 6); w.s = weaponStats(id, w.lvl); }
+      if (!G.weapons.length) addWeapon(CHARACTERS[r.charId].weapon, true);
+      G.relics = {}; for (const id in r.relics || {}) if (RELICS[id]) G.relics[id] = clamp(r.relics[id] | 0, 1, RELICS[id].max);
+      G.stats = null; computeStats();
+      const chap = r.mode === 'endless' ? Math.max(0, r.chapter | 0) : clamp(r.chapter | 0, 0, CHAPTERS.length - 1);
+      if (chap !== 0 || r.mode === 'endless') loadChapter(chap); else G.chapter = 0;
+      G.player.hp = clamp(num(r.hp, G.stats.maxHp), 1, G.stats.maxHp);
+      if (r.phase === 'play') {
+        const C = chapterDef();
+        G.time = num(r.time, 0); G.evIdx = clamp(num(r.evIdx, 0), 0, C.events.length);
+        const p = G.player; p.x = p.ox = clamp(num(r.x, G.w / 2), 60, G.w - 60); p.y = p.oy = clamp(num(r.y, G.h / 2), 60, G.h - 60);
+        G.cam.x = G.cam.ox = p.x; G.cam.y = G.cam.oy = p.y;
+        if (r.bossDead) {
+          G.bossSpawned = true; G.bossDead = true;
+          if (r.mode === 'endless') G.endlessNext = true;
+          else if (G.chapter >= CHAPTERS.length - 1) { G.won = true; G.wonT = 0; }
+          else G.door = Object.assign(clearSpot(p.x, p.y - 220), { t: 0 });
+        } else if (r.bossSpawned || G.time >= C.bossAt) {
+          G.time = Math.max(G.time, C.bossAt);
+          spawnBoss(C.boss);
+          G.boss.hp = G.boss.dispHp = G.boss.maxHp * clamp(num(r.bossHp, 1), 0.05, 1);
+        }
+      }
+    };
+    if (r.phase === 'shop' && r.mode === 'campaign' && (r.chapter | 0) < CHAPTERS.length - 1) {
+      go('shop', () => { build(); Music.set('menu'); if (r.shop && Array.isArray(r.shop.offers)) App.shop = r.shop; else rollShop(); });
+    } else {
+      go('play', () => { build(); Music.set(G.boss && !G.boss.dead ? 'boss' : 'play'); openOverlay('pause'); });
+    }
+    return true;
+  },
+};
+// leaving the page: save what we have right now
+window.addEventListener('pagehide', () => RunSave.save());
+document.addEventListener('visibilitychange', () => { if (document.hidden) RunSave.save(); });
+window.addEventListener('beforeunload', () => RunSave.save());
 /* ---- main.js ---- */
 
 /* =========================================================================
@@ -7055,6 +7174,7 @@ function frame(now) {
   if (App.fade > 0) { c.fillStyle = `rgba(4,2,6,${App.fade})`; c.fillRect(0, 0, W, H); }
   if (DEBUG.overlay) drawDebug(c);
   Screen.end();
+  RunSave.tick(performance.now() / 1000);
   Input.endFrame();
 }
 function debugKeys() {

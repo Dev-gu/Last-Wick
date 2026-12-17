@@ -89,7 +89,18 @@ function screenTitle(c, t) {
     return;
   }
   const bx = W / 2 - 210, bw = 420, bh = 64; let y = 650;
-  if (UI.button(c, 'play', bx, y, bw, bh, 'Play', { size: 40, hot: '#5a2a36' })) go('select'); y += 76;
+  if (RunSave.has()) {
+    y = 628;
+    const desc = RunSave.describe();
+    if (UI.button(c, 'continue', bx, y, bw, 84, '', { hot: '#5a2a36', draw: (c, w, h, foc) => {
+      panel(c, -w / 2, -h / 2, w, h, { fill: foc ? '#5a2a36' : '#3a2234', r: 16, stroke: OUT, innerCol: 'rgba(255,190,110,0.4)' });
+      if (foc) { c.globalAlpha = 0.5 + Math.sin(performance.now() / 200) * 0.2; rrect(c, -w / 2 - 5, -h / 2 - 5, w + 10, h + 10, 20); c.strokeStyle = P.flame; c.lineWidth = 3; c.stroke(); c.globalAlpha = 1; }
+      txt(c, 'Continue', 0, -12, 38, foc ? '#fff1d6' : P.bone);
+      txt(c, desc, 0, 24, 19, P.flame2, { lw: 4 });
+    } })) RunSave.resume();
+    y += 96;
+    if (UI.button(c, 'play', bx, y, bw, bh, 'New Run', { size: 36 })) go('select'); y += 76;
+  } else { if (UI.button(c, 'play', bx, y, bw, bh, 'Play', { size: 40, hot: '#5a2a36' })) go('select'); y += 76; }
   if (UI.button(c, 'shrine', bx, y, bw, bh, 'Wax Shrine', { sub: '' })) go('shrine'); y += 76;
   if (UI.button(c, 'grim', bx, y, 132, bh, 'Grimoire', { size: 27 })) go('grimoire');
   if (UI.button(c, 'best', bx + 144, y, 132, bh, 'Bestiary', { size: 27 })) go('bestiary');
@@ -166,6 +177,7 @@ function screenSelect(c, t) {
     if (UI.button(c, 'crown', W / 2 - 630, 760, 300, 54, 'Crown: ' + (Save.data.wearCrown ? 'Worn' : 'Off'), { size: 26 })) { Save.data.wearCrown = !Save.data.wearCrown; Save.write(); }
   }
   if (UI.button(c, 'back', 60, H - 110, 220, 64, 'Back', { back: true }) || (Input.backP() && UI.lockT <= 0)) { if (!UI.activated) Sound.play('uiBack'); go('title'); }
+  if (RunSave.has()) txt(c, 'This replaces your saved run (' + RunSave.describe() + ')', W / 2, 975, 22, P.rose, { lw: 4 });
   if (UI.button(c, 'begin', W / 2 - 200, 860, 400, 90, 'Light the Wick', { size: 42, hot: '#6a2a2a', glow: P.flame2 })) {
     Save.data.lastChar = sel.char; Save.write();
     startRun(sel.mode, sel.char, sel.hard && hardOk);
@@ -173,6 +185,7 @@ function screenSelect(c, t) {
 }
 function startRun(mode, ch, hard) {
   App.lastRun = { mode, ch, hard };
+  RunSave.clear();
   go(mode === 'campaign' ? 'story' : 'chapter', () => { FX.clear(); newRun(mode, ch, hard); });
 }
 
@@ -334,12 +347,14 @@ function overlayPause(c, t) {
     if (UI.button(c, 'ab_no', bx + 210, 610, 300, 70, 'Keep going', { back: true }) || Input.backP()) { App.confirm = null; UI.reset(); }
     return;
   }
-  if (UI.button(c, 'resume', bx, 540, 400, 72, 'Resume', { size: 38 }) || ((Input.pauseP() || Input.gpP(1)) && UI.lockT <= 0)) { closeOverlay(); Sound.play('uiBack'); }
-  if (UI.button(c, 'psettings', bx, 626, 400, 72, 'Settings')) { App.settingsBack = 'play'; go('settings'); }
-  if (UI.button(c, 'abandon', bx, 712, 400, 72, 'Abandon Run', { hot: '#5a1a2a' })) { App.confirm = 'abandon'; UI.reset(); }
-  txt(c, 'Kills ' + G.kills + '   ·   Coins ' + G.coins + '   ·   Time ' + fmtTime(G.total), W / 2, 850, 26, P.fog);
+  if (UI.button(c, 'resume', bx, 520, 400, 68, 'Resume', { size: 38 }) || ((Input.pauseP() || Input.gpP(1)) && UI.lockT <= 0)) { closeOverlay(); Sound.play('uiBack'); }
+  if (UI.button(c, 'psettings', bx, 598, 400, 68, 'Settings')) { App.settingsBack = 'play'; go('settings'); }
+  if (UI.button(c, 'psave', bx, 676, 400, 68, 'Save & Quit', { size: 34 })) { RunSave.save(); App.overlay = null; go('title', () => { Music.set('menu'); toast('Run saved', 'Choose Continue on the title screen', 'SAVED'); }); }
+  if (UI.button(c, 'abandon', bx, 754, 400, 68, 'Abandon Run', { hot: '#5a1a2a' })) { App.confirm = 'abandon'; UI.reset(); }
+  txt(c, 'Kills ' + G.kills + '   ·   Coins ' + G.coins + '   ·   Time ' + fmtTime(G.total), W / 2, 858, 26, P.fog);
   const Sx = G.stats, pct = v => (v >= 1 ? '+' : '') + Math.round((v - 1) * 100) + '%';
-  txt(c, 'Damage ' + pct(Sx.might) + '   ·   Range ' + pct(Sx.range) + '   ·   Area ' + pct(Sx.area) + '   ·   Cooldowns ' + pct(Sx.cdMul) + '   ·   Armor ' + Sx.armor + '   ·   Dread ' + dreadShown(), W / 2, 900, 24, P.lilac);
+  txt(c, 'Damage ' + pct(Sx.might) + '   ·   Range ' + pct(Sx.range) + '   ·   Area ' + pct(Sx.area) + '   ·   Cooldowns ' + pct(Sx.cdMul) + '   ·   Armor ' + Sx.armor + '   ·   Dread ' + dreadShown(), W / 2, 902, 24, P.lilac);
+  txt(c, 'Your run saves on its own. Close the game any time and Continue later.', W / 2, 946, 20, P.fog, { lw: 3 });
 }
 
 /* ------------------------------ SHOP ------------------------------ */
@@ -416,6 +431,7 @@ function screenShop(c, t) {
 /* ------------------------------ RESULTS ------------------------------ */
 function endRun(won) {
   if (G.ended) return; G.ended = true;
+  Save.data.run = null;
   const S = Save.data, st = S.stats;
   S.coins += G.coins; st.coinsEarned += G.coinsEarned;
   st.kills += G.kills; st.runs++; if (won) { st.wins++; if (G.hard) st.hardWins++; } else st.deaths++;

@@ -247,7 +247,7 @@ function defaultSave() {
     weaponsUnlocked: { crows: false, needles: false, bell: false, ichor: false },
     stats: { kills: 0, runs: 0, deaths: 0, wins: 0, hardWins: 0, bestChapter: 0, bestEndless: 0, bestLevel: 0, bossKills: 0, coinsEarned: 0, playTime: 0, chests: 0, hardBest: 0 },
     settings: { master: 0.8, music: 0.5, sfx: 0.8, shake: 1, camFollow: true, reduceFx: false, colorblind: false, aim: 'auto', dmgNums: true, binds: null, rumble: true },
-    seen: {}, aimV2: false, seenTutorial: false, hardSelected: false, wearCrown: false, lastChar: 'wick',
+    seen: {}, run: null, aimV2: false, seenTutorial: false, hardSelected: false, wearCrown: false, lastChar: 'wick',
   };
 }
 // ---- Accounts (profiles) ----
