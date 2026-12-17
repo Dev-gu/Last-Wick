@@ -25,12 +25,15 @@ function stepGame(dt) {
   updatePickups(d);
   updateEffects(d);
   FX.update(d);
-  // camera with a little look-ahead toward aim
+  // camera: by default it leans toward the aim target (auto-lock sway); with
+  // "Camera sway" off it stays fixed on the player with no lean, lag or drift
   const cam = G.cam, p = G.player;
   cam.ox = cam.x; cam.oy = cam.y;
-  const tx = p.x + Math.cos(p.aim) * 50 + p.vx * 0.12, ty = p.y + Math.sin(p.aim) * 40 + p.vy * 0.12;
-  const k = 1 - Math.exp(-7 * dt);
-  cam.x += (tx - cam.x) * k; cam.y += (ty - cam.y) * k;
+  if (Save.data.settings.camFollow) {
+    const tx = p.x + Math.cos(p.aim) * 50 + p.vx * 0.12, ty = p.y + Math.sin(p.aim) * 40 + p.vy * 0.12;
+    const k = 1 - Math.exp(-7 * dt);
+    cam.x += (tx - cam.x) * k; cam.y += (ty - cam.y) * k;
+  } else { cam.x = p.x; cam.y = p.y; }
   const hw = W / 2 / ZOOM, hh = H / 2 / ZOOM; cam.x = clamp(cam.x, hw - 60, G.w - hw + 60); cam.y = clamp(cam.y, hh - 80, G.h - hh + 60);
   G.trauma = Math.max(0, G.trauma - dt * 1.5);
   G.hurtFlash = Math.max(0, G.hurtFlash - dt * 3);
@@ -139,6 +142,7 @@ function frame(now) {
     case 'lore': screenLore(c, t); break;
     case 'settings': screenSettings(c, t); break;
     case 'credits': screenCredits(c, t); break;
+    case 'accounts': screenAccounts(c, t); break;
     case 'gallery': screenGallery(c, t); break;
   }
   UI.end();

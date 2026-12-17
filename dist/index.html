@@ -270,18 +270,104 @@ function defaultSave() {
     unlocks: { moth: false, sexton: false, hush: false, endless: false, hard: false, crown: false },
     weaponsUnlocked: { crows: false, needles: false, bell: false, ichor: false },
     stats: { kills: 0, runs: 0, deaths: 0, wins: 0, hardWins: 0, bestChapter: 0, bestEndless: 0, bestLevel: 0, bossKills: 0, coinsEarned: 0, playTime: 0, chests: 0, hardBest: 0 },
-    settings: { master: 0.8, music: 0.5, sfx: 0.8, shake: 1, reduceFx: false, colorblind: false, aim: 'auto', dmgNums: true, binds: null, rumble: true },
+    settings: { master: 0.8, music: 0.5, sfx: 0.8, shake: 1, camFollow: true, reduceFx: false, colorblind: false, aim: 'auto', dmgNums: true, binds: null, rumble: true },
     seen: {}, aimV2: false, seenTutorial: false, hardSelected: false, wearCrown: false, lastChar: 'wick',
   };
 }
-const Save = {
-  data: defaultSave(), ok: true,
-  load() {
+// ---- Accounts (profiles) ----
+// Each account on this device keeps its own save under its own localStorage key.
+// The first account always uses the original key (SAVE_KEY), so progress from
+// before accounts existed simply becomes that account: nothing is moved or reset.
+// Transfer codes carry a whole save to another browser or computer.
+const PROFILES_KEY = 'lastwick_profiles';
+const PROFILE_MAX = 8;
+const Profiles = {
+  idx: null,
+  init() {
+    let d = null;
+    try { d = JSON.parse(localStorage.getItem(PROFILES_KEY) || 'null'); } catch (e) { d = null; }
+    const valid = d && typeof d === 'object' && Array.isArray(d.list) && d.list.length &&
+      d.list.every(p => p && typeof p.id === 'string' && typeof p.key === 'string' && typeof p.name === 'string');
+    if (!valid) d = { v: 1, active: 'main', list: [{ id: 'main', name: 'Player 1', key: SAVE_KEY, created: Date.now() }] };
+    if (!d.list.find(p => p.key === SAVE_KEY)) d.list.unshift({ id: 'main', name: 'Player 1', key: SAVE_KEY, created: Date.now() });
+    if (!d.list.find(p => p.id === d.active)) d.active = d.list[0].id;
+    this.idx = d; this.write();
+  },
+  write() { try { localStorage.setItem(PROFILES_KEY, JSON.stringify(this.idx)); } catch (e) { } },
+  list() { return this.idx.list; },
+  current() { return this.idx.list.find(p => p.id === this.idx.active) || this.idx.list[0]; },
+  get(id) { return this.idx.list.find(p => p.id === id); },
+  cleanName(name, fallback) { name = String(name || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 20); return name || fallback; },
+  full() { return this.idx.list.length >= PROFILE_MAX; },
+  // read another account's save without switching to it (for the account list)
+  peek(id) {
+    const p = this.get(id); if (!p) return null;
+    if (p.id === this.idx.active) return Save.data;
+    try { const d = JSON.parse(localStorage.getItem(p.key) || 'null'); return d && d.v === 1 ? d : null; } catch (e) { return null; }
+  },
+  // copyData: a save object to start the account with (e.g. this device's progress), or null for a fresh start
+  create(name, copyData) {
+    if (this.full()) return null;
+    const id = 'p' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+    const p = { id, name: this.cleanName(name, 'Player ' + (this.idx.list.length + 1)), key: SAVE_KEY + '_' + id, created: Date.now() };
+    // a fresh account still keeps this device's settings (shake, camera, volume, keys)
+    if (!copyData) { copyData = defaultSave(); copyData.aimV2 = true; copyData.settings = JSON.parse(JSON.stringify(Save.data.settings)); }
+    try { localStorage.setItem(p.key, JSON.stringify(copyData)); } catch (e) { return null; }
+    this.idx.list.push(p); this.write();
+    return id;
+  },
+  rename(id, name) { const p = this.get(id); if (p) { p.name = this.cleanName(name, p.name); this.write(); } },
+  switchTo(id) {
+    const p = this.get(id); if (!p || id === this.idx.active) return false;
+    Save.write();
+    this.idx.active = id; this.write();
+    Save.load();
+    return true;
+  },
+  // only an account you are not using can be removed, and never the last one
+  remove(id) {
+    const p = this.get(id); if (!p || id === this.idx.active || this.idx.list.length < 2) return false;
+    try { localStorage.removeItem(p.key); } catch (e) { }
+    this.idx.list = this.idx.list.filter(q => q !== p); this.write();
+    return true;
+  },
+  // transfer codes: LW1.<base64 json>.<checksum>
+  hash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); },
+  exportCode() {
+    const json = JSON.stringify({ n: this.current().name, s: Save.data });
+    const b64 = btoa(unescape(encodeURIComponent(json)));
+    return 'LW1.' + b64 + '.' + this.hash(b64);
+  },
+  // returns { name, save } or { error }
+  parseCode(code) {
+    code = String(code || '').replace(/\s+/g, '');
+    const m = /^LW1\.([A-Za-z0-9+/=]+)\.([a-z0-9]+)$/.exec(code);
+    if (!m) return { error: 'That does not look like a Last Wick transfer code.' };
+    if (this.hash(m[1]) !== m[2]) return { error: 'The code is incomplete or was changed. Copy the whole code again.' };
     try {
-      const raw = localStorage.getItem(SAVE_KEY);
+      const d = JSON.parse(decodeURIComponent(escape(atob(m[1]))));
+      if (!d || !d.s || typeof d.s !== 'object' || d.s.v !== 1) return { error: 'This code is from an unknown version of the game.' };
+      return { name: this.cleanName(d.n, 'Imported'), save: d.s };
+    } catch (e) { return { error: 'The code could not be read. Copy the whole code again.' }; }
+  },
+};
+
+const Save = {
+  data: defaultSave(), ok: true, key: SAVE_KEY,
+  load() {
+    this.data = defaultSave();
+    try { if (!Profiles.idx) Profiles.init(); this.key = Profiles.current().key; } catch (e) { this.key = SAVE_KEY; }
+    try {
+      const raw = localStorage.getItem(this.key);
       if (raw) {
-        const d = JSON.parse(raw);
-        if (d && typeof d === 'object' && d.v === 1) this.data = this.merge(defaultSave(), d);
+        let d = null;
+        try { d = JSON.parse(raw); } catch (e) { try { localStorage.setItem(this.key + '_unreadable_' + Date.now(), raw); } catch (e2) { } }
+        if (d && typeof d === 'object' && d.v === 1) {
+          this.data = this.merge(defaultSave(), d);
+          // players who had turned shake off before the separate camera option existed
+          // wanted a still screen: keep the camera still for them too
+          if (d.settings && d.settings.camFollow === undefined && d.settings.shake === 0) this.data.settings.camFollow = false;
+        }
       }
     } catch (e) { this.ok = false; }
     // v2: auto-fire at the nearest foe is the default aim; move older saves over once
@@ -302,7 +388,7 @@ const Save = {
     return base;
   },
   write() {
-    try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.data)); } catch (e) { this.ok = false; }
+    try { localStorage.setItem(this.key, JSON.stringify(this.data)); } catch (e) { this.ok = false; }
   },
   reset() { const s = this.data.settings; this.data = defaultSave(); this.data.settings = s; this.write(); },
   applyBinds() {
@@ -3629,9 +3715,16 @@ function addRelic(id) { G.relics[id] = (G.relics[id] || 0) + 1; if (id === 'hear
 
 /* ----------------------------- UPGRADES ----------------------------- */
 function weaponUnlocked(id) { const u = WEAPONS[id].unlock; return !u || Save.data.weaponsUnlocked[u]; }
+// In Chapter I of the campaign, the chosen character's own weapon (Ember Bolt for Wick,
+// Moth Swarm for Moth, ...) is drafted far more often so each light finds its feet.
+const SIGNATURE_BOOST = 3;
+function signatureBoost(id) {
+  const ch = CHARACTERS[G.charId];
+  return G.mode === 'campaign' && G.chapter === 0 && ch && ch.weapon === id ? SIGNATURE_BOOST : 1;
+}
 function upgradeOptions() {
   const opts = [];
-  for (const w of G.weapons) if (w.lvl < 6) opts.push({ kind: 'weapon', id: w.id, lvl: w.lvl + 1, weight: 10 });
+  for (const w of G.weapons) if (w.lvl < 6) opts.push({ kind: 'weapon', id: w.id, lvl: w.lvl + 1, weight: 10 * signatureBoost(w.id) });
   if (G.weapons.length < 6) for (const id of WEAPON_ORDER) if (weaponUnlocked(id) && !G.weapons.find(w => w.id === id)) opts.push({ kind: 'weapon', id, lvl: 1, weight: 6 });
   const owned = Object.keys(G.relics).length;
   for (const id of RELIC_ORDER) {
@@ -5120,7 +5213,7 @@ function lerpPos(o, a) { return [o.ox + (o.x - o.ox) * a, o.oy + (o.y - o.oy) * 
 function renderWorld(c, a, t) {
   const cam = G.cam;
   let cx = lerp(cam.ox, cam.x, a), cy = lerp(cam.oy, cam.y, a);
-  const sh = Save.data.settings.shake * (Save.data.settings.reduceFx ? 0.4 : 1);
+  const sh = Save.data.settings.shake > 0 ? Save.data.settings.shake * (Save.data.settings.reduceFx ? 0.4 : 1) : 0;
   const tr = G.trauma * G.trauma * sh;
   cx += (V() * 2 - 1) * 22 * tr; cy += (V() * 2 - 1) * 22 * tr;
   const rot = (V() * 2 - 1) * 0.012 * tr;
@@ -5708,7 +5801,7 @@ function drawHUD(c, t) {
 
 /* ---------------------------- toasts ---------------------------- */
 const Toasts = [];
-function toast(title, sub) { Toasts.push({ title, sub, t: 0 }); Sound.play('unlock'); }
+function toast(title, sub, head) { Toasts.push({ title, sub, head, t: 0 }); Sound.play('unlock'); }
 function drawToasts(c, t) {
   let y = 190;
   for (let i = Toasts.length - 1; i >= 0; i--) { Toasts[i].t += 1 / 60; if (Toasts[i].t > 5) Toasts.splice(i, 1); }
@@ -5716,7 +5809,7 @@ function drawToasts(c, t) {
     const k = to.t / 5, sl = k < 0.06 ? (1 - k / 0.06) * 500 : k > 0.9 ? (k - 0.9) / 0.1 * 500 : 0;
     const x = W - 460 + sl;
     panel(c, x, y, 430, 92, { fill: '#2e1f2a', r: 16, stroke: OUT, innerCol: 'rgba(255,200,90,0.45)' });
-    txt(c, 'UNLOCKED', x + 24, y + 26, 20, P.gold, { align: 'left' });
+    txt(c, to.head || 'UNLOCKED', x + 24, y + 26, 20, P.gold, { align: 'left' });
     txt(c, to.title, x + 24, y + 56, 30, P.bone, { align: 'left' });
     txt(c, to.sub || '', x + 24, y + 80, 17, P.fog, { align: 'left', lw: 3 });
     y += 104;
@@ -5817,6 +5910,73 @@ function drawPadIcon(c, s, ok) {
   if (!ok) { c.strokeStyle = P.rose; c.lineWidth = 7; c.beginPath(); c.moveTo(-40, -36); c.lineTo(40, 44); c.stroke(); }
   c.restore();
 }
+
+/* ---- Text modal: a small HTML dialog over the canvas, for typing names and transfer codes ---- */
+const TextModal = {
+  el: null,
+  isOpen() { return !!this.el; },
+  // o: { title, text, fields: [{ id, label, value, multiline, readonly, max, placeholder }], check: { label, value },
+  //      buttons: [{ label, primary, danger, fn(values) -> true closes | string shows an error | false keeps open }] }
+  open(o) {
+    this.close();
+    const css = (e, s) => { e.style.cssText = s; return e; };
+    const back = css(document.createElement('div'), 'position:fixed;inset:0;background:rgba(6,3,9,0.78);display:flex;align-items:center;justify-content:center;z-index:50;font-family:' + FONT_UI.replace(/"/g, "'"));
+    const box = css(document.createElement('div'), 'background:#241a2e;border:3px solid #0b0710;border-radius:18px;box-shadow:0 10px 0 rgba(0,0,0,0.45),inset 0 0 0 2px rgba(255,190,110,0.25);padding:26px 30px;width:min(560px,90vw);color:#efe4cf;font-weight:700');
+    const h = css(document.createElement('div'), "font-family:'Pirata One',Georgia,serif;font-size:40px;font-weight:400;margin-bottom:8px;color:#efe4cf");
+    h.textContent = o.title; box.appendChild(h);
+    if (o.text) { const p = css(document.createElement('div'), 'font-size:19px;color:#b8a9c4;margin-bottom:14px;line-height:1.3'); p.textContent = o.text; box.appendChild(p); }
+    const inputs = {};
+    for (const f of o.fields || []) {
+      if (f.label) { const l = css(document.createElement('div'), 'font-size:18px;margin:10px 0 6px'); l.textContent = f.label; box.appendChild(l); }
+      const inp = css(document.createElement(f.multiline ? 'textarea' : 'input'), 'width:100%;box-sizing:border-box;background:#120a16;color:#ffe9c4;border:2px solid #4a2a3e;border-radius:10px;padding:10px 12px;font-family:' + (f.multiline ? 'monospace' : 'inherit') + ';font-size:' + (f.multiline ? 15 : 20) + 'px;font-weight:600;outline:none;' + (f.multiline ? 'height:130px;resize:none;word-break:break-all' : ''));
+      inp.value = f.value || ''; if (f.readonly) inp.readOnly = true; if (f.max) inp.maxLength = f.max; if (f.placeholder) inp.placeholder = f.placeholder;
+      inp.spellcheck = false; inp.autocomplete = 'off';
+      inp.addEventListener('focus', () => { inp.style.borderColor = '#ffaa50'; if (f.readonly) inp.select(); });
+      inp.addEventListener('blur', () => { inp.style.borderColor = '#4a2a3e'; });
+      box.appendChild(inp); inputs[f.id] = inp;
+    }
+    let check = null;
+    if (o.check) {
+      const lab = css(document.createElement('label'), 'display:flex;gap:10px;align-items:center;font-size:19px;margin-top:14px;cursor:pointer');
+      check = css(document.createElement('input'), 'width:22px;height:22px;accent-color:#ffaa50'); check.type = 'checkbox'; check.checked = !!o.check.value;
+      lab.appendChild(check); lab.appendChild(document.createTextNode(o.check.label)); box.appendChild(lab);
+    }
+    const err = css(document.createElement('div'), 'font-size:18px;color:#ff7a8a;min-height:24px;margin-top:10px'); box.appendChild(err);
+    const row = css(document.createElement('div'), 'display:flex;gap:12px;justify-content:flex-end;flex-wrap:wrap;margin-top:6px');
+    const values = () => { const v = {}; for (const k in inputs) v[k] = inputs[k].value; if (check) v.check = check.checked; return v; };
+    const run = b => { const r = b.fn ? b.fn(values(), { error: m => { err.textContent = m; } }) : true; if (r === true) this.close(); else if (typeof r === 'string') err.textContent = r; };
+    let primary = null;
+    for (const b of o.buttons) {
+      const btn = css(document.createElement('button'), 'font-family:inherit;font-size:22px;font-weight:700;color:#fff1d6;background:' + (b.danger ? '#6a1a2a' : b.primary ? '#5a2a36' : '#2e2238') + ';border:3px solid #0b0710;border-radius:14px;padding:10px 22px;cursor:pointer');
+      btn.textContent = b.label; btn.addEventListener('click', () => { Sound.play(b.primary || b.danger ? 'uiClick' : 'uiBack'); run(b); });
+      btn.addEventListener('mouseenter', () => { btn.style.boxShadow = '0 0 0 3px #ffaa50'; }); btn.addEventListener('mouseleave', () => { btn.style.boxShadow = ''; });
+      if (b.primary || b.danger) primary = primary || b;
+      row.appendChild(btn);
+    }
+    box.appendChild(row); back.appendChild(box);
+    // keep keys away from the game while typing
+    back.addEventListener('keydown', e => {
+      e.stopPropagation();
+      if (e.key === 'Escape') { e.preventDefault(); this.close(); }
+      else if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA' && e.target.tagName !== 'BUTTON' && primary) { e.preventDefault(); run(primary); }
+    });
+    back.addEventListener('keyup', e => e.stopPropagation());
+    back.addEventListener('mousedown', e => { if (e.target === back) this.close(); });
+    document.body.appendChild(back); this.el = back; Input.clear();
+    const first = Object.values(inputs)[0] || row.querySelector('button');
+    setTimeout(() => { if (first) { first.focus(); if (first.select && !first.readOnly) first.select(); } }, 30);
+    return { inputs, error: m => { err.textContent = m; } };
+  },
+  close() { if (this.el) { this.el.remove(); this.el = null; Input.clear(); if (UI) UI.lockT = 0.2; } },
+};
+function copyText(s) {
+  try { if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(s).then(() => true, () => copyTextOld(s)); } catch (e) { }
+  return Promise.resolve(copyTextOld(s));
+}
+function copyTextOld(s) {
+  const t = document.createElement('textarea'); t.value = s; t.style.cssText = 'position:fixed;left:-9999px'; document.body.appendChild(t); t.select();
+  let ok = false; try { ok = document.execCommand('copy'); } catch (e) { } t.remove(); return ok;
+}
 /* ---- screens.js ---- */
 
 /* =========================================================================
@@ -5914,8 +6074,10 @@ function screenTitle(c, t) {
   if (UI.button(c, 'grim', bx, y, 132, bh, 'Grimoire', { size: 27 })) go('grimoire');
   if (UI.button(c, 'best', bx + 144, y, 132, bh, 'Bestiary', { size: 27 })) go('bestiary');
   if (UI.button(c, 'lore', bx + 288, y, 132, bh, 'Lore', { size: 30 })) openLore(null, 'title'); y += 76;
-  if (UI.button(c, 'set', bx, y, 204, bh, 'Settings', { size: 30 })) { App.settingsBack = 'title'; go('settings'); }
-  if (UI.button(c, 'cred', bx + 216, y, 204, bh, 'Credits', { size: 30 })) go('credits');
+  if (UI.button(c, 'set', bx, y, 132, bh, 'Settings', { size: 27 })) { App.settingsBack = 'title'; go('settings'); }
+  if (UI.button(c, 'acct', bx + 144, y, 132, bh, 'Accounts', { size: 27 })) go('accounts');
+  if (UI.button(c, 'cred', bx + 288, y, 132, bh, 'Credits', { size: 27 })) go('credits');
+  txt(c, 'Account: ' + Profiles.current().name, 40, 44, 24, P.fog, { align: 'left', lw: 4 });
   c.save(); c.translate(70, H - 44); Icons.coin(c, 30); c.restore();
   txt(c, String(Save.data.coins), 94, H - 43, 30, P.gold, { align: 'left' });
   txt(c, 'v2.0', W - 30, H - 30, 20, '#5d5066', { align: 'right', lw: 3 });
@@ -6558,6 +6720,7 @@ function screenSettings(c, t) {
   slider('mv', 'Master', 'master'); slider('muv', 'Music', 'music'); slider('sv', 'Effects', 'sfx');
   const toggle = (id, label, val, fn, sub) => { if (UI.button(c, id, lx, y, 680, 64, label + ': ' + val, { size: 30, sub })) fn(); y += 76; };
   toggle('shake', 'Screen shake', S.shake > 0 ? 'On' : 'Off', () => { S.shake = S.shake > 0 ? 0 : 1; Save.write(); });
+  toggle('camf', 'Camera lock-on sway', S.camFollow ? 'On' : 'Off', () => { S.camFollow = !S.camFollow; Save.write(); });
   toggle('rfx', 'Reduce effects', S.reduceFx ? 'On' : 'Off', () => { S.reduceFx = !S.reduceFx; Save.write(); });
   toggle('cb', 'Colorblind danger color', S.colorblind ? 'Yellow' : 'Red', () => { S.colorblind = !S.colorblind; Save.write(); });
   toggle('dn', 'Damage numbers', S.dmgNums ? 'On' : 'Off', () => { S.dmgNums = !S.dmgNums; Save.write(); });
@@ -6594,7 +6757,7 @@ function screenSettings(c, t) {
   }
   if (App.settingsBack !== 'play') {
     if (App.confirm === 'reset') {
-      txt(c, 'Erase all progress, coins and unlocks?', rx + 260, ry + 70, 24, P.rose);
+      txt(c, 'Erase all progress, coins and unlocks of "' + Profiles.current().name + '"?', rx + 260, ry + 70, 24, P.rose);
       if (UI.button(c, 'rs_yes', rx + 40, ry + 100, 230, 60, 'Erase', { hot: '#6a1a2a', size: 28 })) { Save.reset(); App.confirm = null; Sound.play('deny'); }
       if (UI.button(c, 'rs_no', rx + 290, ry + 100, 230, 60, 'Cancel', { size: 28 })) App.confirm = null;
     } else if (UI.button(c, 'reset', rx + 220, ry + 60, 300, 56, 'Reset progress', { size: 24, hot: '#5a1a2a' })) App.confirm = 'reset';
@@ -6615,6 +6778,114 @@ function screenCredits(c, t) {
   lines.forEach((l, i) => txt(c, l, W / 2, 360 + i * 50, i < 2 ? 34 : 30, i < 2 ? P.flame2 : P.bone, { lw: 5 }));
   ['mourn', 'rattle', 'drown', 'doll', 'wraithling', 'bloat', 'choirling'].forEach((id, i) => { c.save(); c.translate(W / 2 - 480 + i * 160, 820 + Math.sin(t * 2 + i) * 6); c.scale(1.8, 1.8); EnemyArt[id](c, ENEMIES[id].r, t, { seed: i, look: Math.sin(t + i), face: 1 }); c.restore(); });
   if (UI.button(c, 'back', 60, H - 110, 220, 64, 'Back', { back: true }) || (Input.backP() && UI.lockT <= 0)) { if (!UI.activated) Sound.play('uiBack'); go('title'); }
+}
+
+/* ------------------------------ ACCOUNTS ------------------------------ */
+function saveHasProgress(d) { return !!d && ((d.stats && (d.stats.runs > 0 || d.stats.kills > 0)) || d.coins > 0); }
+function accountSummary(d) {
+  if (!d) return 'No progress yet';
+  const st = d.stats || {}, bits = [];
+  bits.push(st.wins > 0 ? 'Campaign finished' + (st.wins > 1 ? ' ' + st.wins + ' times' : '') : 'Chapters cleared ' + (st.bestChapter || 0) + ' of ' + CHAPTERS.length);
+  bits.push((d.coins || 0).toLocaleString() + ' coins');
+  bits.push((st.runs || 0) + (st.runs === 1 ? ' run' : ' runs'));
+  return bits.join('  ·  ');
+}
+function afterAccountSwitch() {
+  Sound.applyVolumes(); App.sel = {}; App.ctlTab = undefined;
+  toast('Playing as ' + Profiles.current().name, 'Progress now saves to this account', 'ACCOUNT');
+}
+function newAccountDialog() {
+  if (Profiles.full()) { toast('Account limit reached', 'Remove an account first (' + PROFILE_MAX + ' max)', 'ACCOUNTS'); return; }
+  const cur = Profiles.current(), has = saveHasProgress(Save.data);
+  TextModal.open({
+    title: 'New account',
+    text: 'Accounts are kept in this browser. To play on another computer, use a transfer code.',
+    fields: [{ id: 'name', label: 'Name', value: '', max: 20, placeholder: 'Player ' + (Profiles.list().length + 1) }],
+    check: { label: 'Bring the progress from "' + cur.name + '" (it stays there too)', value: has },
+    buttons: [
+      { label: 'Cancel' },
+      { label: 'Create', primary: true, fn: v => {
+        const id = Profiles.create(v.name, v.check ? JSON.parse(JSON.stringify(Save.data)) : null);
+        if (!id) return 'This browser could not save the account.';
+        Profiles.switchTo(id); afterAccountSwitch(); return true;
+      } },
+    ],
+  });
+}
+function renameAccountDialog(id) {
+  const p = Profiles.get(id); if (!p) return;
+  TextModal.open({
+    title: 'Rename account', fields: [{ id: 'name', label: 'Name', value: p.name, max: 20 }],
+    buttons: [{ label: 'Cancel' }, { label: 'Save', primary: true, fn: v => { Profiles.rename(id, v.name); return true; } }],
+  });
+}
+function deleteAccountDialog(id) {
+  const p = Profiles.get(id); if (!p) return;
+  TextModal.open({
+    title: 'Remove "' + p.name + '"?',
+    text: 'This erases that account\'s progress from this browser for good. Copy its transfer code first if you might want it back.',
+    buttons: [{ label: 'Keep it', primary: true }, { label: 'Remove', danger: true, fn: () => { Profiles.remove(id); Sound.play('deny'); return true; } }],
+  });
+}
+function exportCodeDialog() {
+  const code = Profiles.exportCode();
+  TextModal.open({
+    title: 'Transfer code',
+    text: 'Copy this code, then on the other computer open Accounts and choose "Enter transfer code". It holds all of "' + Profiles.current().name + '"\'s progress.',
+    fields: [{ id: 'code', value: code, multiline: true, readonly: true }],
+    buttons: [
+      { label: 'Close' },
+      { label: 'Copy code', primary: true, fn: (v, m) => { copyText(code).then(ok => m.error(ok ? 'Copied!' : 'Select the code and copy it by hand.')); return false; } },
+    ],
+  });
+}
+function importCodeDialog() {
+  if (Profiles.full()) { toast('Account limit reached', 'Remove an account first (' + PROFILE_MAX + ' max)', 'ACCOUNTS'); return; }
+  TextModal.open({
+    title: 'Enter transfer code',
+    text: 'Paste a code from another computer. It becomes a new account here, so nothing on this device is replaced.',
+    fields: [{ id: 'code', multiline: true, placeholder: 'LW1.…' }],
+    buttons: [
+      { label: 'Cancel' },
+      { label: 'Add account', primary: true, fn: v => {
+        const r = Profiles.parseCode(v.code); if (r.error) return r.error;
+        let name = r.name; const taken = n => Profiles.list().some(q => q.name === n);
+        for (let i = 2; taken(name) && i < 99; i++) name = r.name.slice(0, 17) + ' ' + i;
+        const id = Profiles.create(name, r.save); if (!id) return 'This browser could not save the account.';
+        Profiles.switchTo(id); afterAccountSwitch(); return true;
+      } },
+    ],
+  });
+}
+function screenAccounts(c, t) {
+  drawMenuBG(c, t, 0.6);
+  txt(c, 'Accounts', W / 2, 80, 80, P.bone, { font: FONT_TITLE, lw: 10 });
+  txt(c, 'Each account keeps its own progress in this browser. Use a transfer code to move one to another computer.', W / 2, 150, 24, P.fog, { lw: 4 });
+  const modal = TextModal.isOpen();
+  const list = Profiles.list(), active = Profiles.current().id;
+  const rx = W / 2 - 600, rw = 840, rh = 76;
+  let y = 200;
+  for (const p of list) {
+    const isAct = p.id === active, d = Profiles.peek(p.id);
+    if (UI.button(c, 'acc_' + p.id, rx, y, rw, rh, '', {
+      noKey: modal,
+      draw: (c, w, h, foc) => {
+        panel(c, -w / 2, -h / 2, w, h, { fill: isAct ? '#3a2234' : foc ? '#4a2a3e' : '#2e2238', r: 16, innerCol: isAct || foc ? 'rgba(255,170,80,0.45)' : undefined });
+        if (foc && !modal) { rrect(c, -w / 2 - 5, -h / 2 - 5, w + 10, h + 10, 20); c.strokeStyle = P.flame; c.lineWidth = 3; c.stroke(); }
+        txt(c, p.name, -w / 2 + 28, -12, 32, isAct ? P.flame2 : P.bone, { align: 'left', lw: 5 });
+        txt(c, accountSummary(d), -w / 2 + 28, 20, 19, P.fog, { align: 'left', lw: 3 });
+        txt(c, isAct ? 'Playing' : 'Switch to', w / 2 - 26, 0, 22, isAct ? P.flame : P.lilac, { align: 'right', lw: 4 });
+      },
+    }) && !modal && !isAct) { Profiles.switchTo(p.id); afterAccountSwitch(); }
+    if (UI.button(c, 'accr_' + p.id, rx + rw + 16, y + 6, 160, rh - 12, 'Rename', { size: 24, noKey: modal }) && !modal) renameAccountDialog(p.id);
+    if (UI.button(c, 'accd_' + p.id, rx + rw + 192, y + 6, 160, rh - 12, 'Remove', { size: 24, noKey: modal, disabled: isAct, hot: '#5a1a2a' }) && !modal) deleteAccountDialog(p.id);
+    y += rh + 12;
+  }
+  const by = H - 110, bw = 330;
+  if (UI.button(c, 'acc_new', W / 2 - 520, by, bw, 64, 'New account', { size: 28, hot: '#5a2a36', noKey: modal, disabled: Profiles.full() }) && !modal) newAccountDialog();
+  if (UI.button(c, 'acc_exp', W / 2 - 170, by, bw, 64, 'Copy transfer code', { size: 26, noKey: modal }) && !modal) exportCodeDialog();
+  if (UI.button(c, 'acc_imp', W / 2 + 180, by, bw, 64, 'Enter transfer code', { size: 26, noKey: modal, disabled: Profiles.full() }) && !modal) importCodeDialog();
+  if (UI.button(c, 'back', 60, by, 220, 64, 'Back', { back: true, noKey: modal }) && !modal || (!modal && Input.backP() && UI.lockT <= 0)) { if (!UI.activated) Sound.play('uiBack'); go('title'); }
 }
 
 /* ------------------------------ GALLERY (debug) ------------------------------ */
@@ -6658,12 +6929,15 @@ function stepGame(dt) {
   updatePickups(d);
   updateEffects(d);
   FX.update(d);
-  // camera with a little look-ahead toward aim
+  // camera: by default it leans toward the aim target (auto-lock sway); with
+  // "Camera sway" off it stays fixed on the player with no lean, lag or drift
   const cam = G.cam, p = G.player;
   cam.ox = cam.x; cam.oy = cam.y;
-  const tx = p.x + Math.cos(p.aim) * 50 + p.vx * 0.12, ty = p.y + Math.sin(p.aim) * 40 + p.vy * 0.12;
-  const k = 1 - Math.exp(-7 * dt);
-  cam.x += (tx - cam.x) * k; cam.y += (ty - cam.y) * k;
+  if (Save.data.settings.camFollow) {
+    const tx = p.x + Math.cos(p.aim) * 50 + p.vx * 0.12, ty = p.y + Math.sin(p.aim) * 40 + p.vy * 0.12;
+    const k = 1 - Math.exp(-7 * dt);
+    cam.x += (tx - cam.x) * k; cam.y += (ty - cam.y) * k;
+  } else { cam.x = p.x; cam.y = p.y; }
   const hw = W / 2 / ZOOM, hh = H / 2 / ZOOM; cam.x = clamp(cam.x, hw - 60, G.w - hw + 60); cam.y = clamp(cam.y, hh - 80, G.h - hh + 60);
   G.trauma = Math.max(0, G.trauma - dt * 1.5);
   G.hurtFlash = Math.max(0, G.hurtFlash - dt * 3);
@@ -6772,6 +7046,7 @@ function frame(now) {
     case 'lore': screenLore(c, t); break;
     case 'settings': screenSettings(c, t); break;
     case 'credits': screenCredits(c, t); break;
+    case 'accounts': screenAccounts(c, t); break;
     case 'gallery': screenGallery(c, t); break;
   }
   UI.end();

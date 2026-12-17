@@ -133,9 +133,16 @@ function addRelic(id) { G.relics[id] = (G.relics[id] || 0) + 1; if (id === 'hear
 
 /* ----------------------------- UPGRADES ----------------------------- */
 function weaponUnlocked(id) { const u = WEAPONS[id].unlock; return !u || Save.data.weaponsUnlocked[u]; }
+// In Chapter I of the campaign, the chosen character's own weapon (Ember Bolt for Wick,
+// Moth Swarm for Moth, ...) is drafted far more often so each light finds its feet.
+const SIGNATURE_BOOST = 3;
+function signatureBoost(id) {
+  const ch = CHARACTERS[G.charId];
+  return G.mode === 'campaign' && G.chapter === 0 && ch && ch.weapon === id ? SIGNATURE_BOOST : 1;
+}
 function upgradeOptions() {
   const opts = [];
-  for (const w of G.weapons) if (w.lvl < 6) opts.push({ kind: 'weapon', id: w.id, lvl: w.lvl + 1, weight: 10 });
+  for (const w of G.weapons) if (w.lvl < 6) opts.push({ kind: 'weapon', id: w.id, lvl: w.lvl + 1, weight: 10 * signatureBoost(w.id) });
   if (G.weapons.length < 6) for (const id of WEAPON_ORDER) if (weaponUnlocked(id) && !G.weapons.find(w => w.id === id)) opts.push({ kind: 'weapon', id, lvl: 1, weight: 6 });
   const owned = Object.keys(G.relics).length;
   for (const id of RELIC_ORDER) {

@@ -94,8 +94,10 @@ function screenTitle(c, t) {
   if (UI.button(c, 'grim', bx, y, 132, bh, 'Grimoire', { size: 27 })) go('grimoire');
   if (UI.button(c, 'best', bx + 144, y, 132, bh, 'Bestiary', { size: 27 })) go('bestiary');
   if (UI.button(c, 'lore', bx + 288, y, 132, bh, 'Lore', { size: 30 })) openLore(null, 'title'); y += 76;
-  if (UI.button(c, 'set', bx, y, 204, bh, 'Settings', { size: 30 })) { App.settingsBack = 'title'; go('settings'); }
-  if (UI.button(c, 'cred', bx + 216, y, 204, bh, 'Credits', { size: 30 })) go('credits');
+  if (UI.button(c, 'set', bx, y, 132, bh, 'Settings', { size: 27 })) { App.settingsBack = 'title'; go('settings'); }
+  if (UI.button(c, 'acct', bx + 144, y, 132, bh, 'Accounts', { size: 27 })) go('accounts');
+  if (UI.button(c, 'cred', bx + 288, y, 132, bh, 'Credits', { size: 27 })) go('credits');
+  txt(c, 'Account: ' + Profiles.current().name, 40, 44, 24, P.fog, { align: 'left', lw: 4 });
   c.save(); c.translate(70, H - 44); Icons.coin(c, 30); c.restore();
   txt(c, String(Save.data.coins), 94, H - 43, 30, P.gold, { align: 'left' });
   txt(c, 'v2.0', W - 30, H - 30, 20, '#5d5066', { align: 'right', lw: 3 });
@@ -738,6 +740,7 @@ function screenSettings(c, t) {
   slider('mv', 'Master', 'master'); slider('muv', 'Music', 'music'); slider('sv', 'Effects', 'sfx');
   const toggle = (id, label, val, fn, sub) => { if (UI.button(c, id, lx, y, 680, 64, label + ': ' + val, { size: 30, sub })) fn(); y += 76; };
   toggle('shake', 'Screen shake', S.shake > 0 ? 'On' : 'Off', () => { S.shake = S.shake > 0 ? 0 : 1; Save.write(); });
+  toggle('camf', 'Camera lock-on sway', S.camFollow ? 'On' : 'Off', () => { S.camFollow = !S.camFollow; Save.write(); });
   toggle('rfx', 'Reduce effects', S.reduceFx ? 'On' : 'Off', () => { S.reduceFx = !S.reduceFx; Save.write(); });
   toggle('cb', 'Colorblind danger color', S.colorblind ? 'Yellow' : 'Red', () => { S.colorblind = !S.colorblind; Save.write(); });
   toggle('dn', 'Damage numbers', S.dmgNums ? 'On' : 'Off', () => { S.dmgNums = !S.dmgNums; Save.write(); });
@@ -774,7 +777,7 @@ function screenSettings(c, t) {
   }
   if (App.settingsBack !== 'play') {
     if (App.confirm === 'reset') {
-      txt(c, 'Erase all progress, coins and unlocks?', rx + 260, ry + 70, 24, P.rose);
+      txt(c, 'Erase all progress, coins and unlocks of "' + Profiles.current().name + '"?', rx + 260, ry + 70, 24, P.rose);
       if (UI.button(c, 'rs_yes', rx + 40, ry + 100, 230, 60, 'Erase', { hot: '#6a1a2a', size: 28 })) { Save.reset(); App.confirm = null; Sound.play('deny'); }
       if (UI.button(c, 'rs_no', rx + 290, ry + 100, 230, 60, 'Cancel', { size: 28 })) App.confirm = null;
     } else if (UI.button(c, 'reset', rx + 220, ry + 60, 300, 56, 'Reset progress', { size: 24, hot: '#5a1a2a' })) App.confirm = 'reset';
@@ -795,6 +798,114 @@ function screenCredits(c, t) {
   lines.forEach((l, i) => txt(c, l, W / 2, 360 + i * 50, i < 2 ? 34 : 30, i < 2 ? P.flame2 : P.bone, { lw: 5 }));
   ['mourn', 'rattle', 'drown', 'doll', 'wraithling', 'bloat', 'choirling'].forEach((id, i) => { c.save(); c.translate(W / 2 - 480 + i * 160, 820 + Math.sin(t * 2 + i) * 6); c.scale(1.8, 1.8); EnemyArt[id](c, ENEMIES[id].r, t, { seed: i, look: Math.sin(t + i), face: 1 }); c.restore(); });
   if (UI.button(c, 'back', 60, H - 110, 220, 64, 'Back', { back: true }) || (Input.backP() && UI.lockT <= 0)) { if (!UI.activated) Sound.play('uiBack'); go('title'); }
+}
+
+/* ------------------------------ ACCOUNTS ------------------------------ */
+function saveHasProgress(d) { return !!d && ((d.stats && (d.stats.runs > 0 || d.stats.kills > 0)) || d.coins > 0); }
+function accountSummary(d) {
+  if (!d) return 'No progress yet';
+  const st = d.stats || {}, bits = [];
+  bits.push(st.wins > 0 ? 'Campaign finished' + (st.wins > 1 ? ' ' + st.wins + ' times' : '') : 'Chapters cleared ' + (st.bestChapter || 0) + ' of ' + CHAPTERS.length);
+  bits.push((d.coins || 0).toLocaleString() + ' coins');
+  bits.push((st.runs || 0) + (st.runs === 1 ? ' run' : ' runs'));
+  return bits.join('  ·  ');
+}
+function afterAccountSwitch() {
+  Sound.applyVolumes(); App.sel = {}; App.ctlTab = undefined;
+  toast('Playing as ' + Profiles.current().name, 'Progress now saves to this account', 'ACCOUNT');
+}
+function newAccountDialog() {
+  if (Profiles.full()) { toast('Account limit reached', 'Remove an account first (' + PROFILE_MAX + ' max)', 'ACCOUNTS'); return; }
+  const cur = Profiles.current(), has = saveHasProgress(Save.data);
+  TextModal.open({
+    title: 'New account',
+    text: 'Accounts are kept in this browser. To play on another computer, use a transfer code.',
+    fields: [{ id: 'name', label: 'Name', value: '', max: 20, placeholder: 'Player ' + (Profiles.list().length + 1) }],
+    check: { label: 'Bring the progress from "' + cur.name + '" (it stays there too)', value: has },
+    buttons: [
+      { label: 'Cancel' },
+      { label: 'Create', primary: true, fn: v => {
+        const id = Profiles.create(v.name, v.check ? JSON.parse(JSON.stringify(Save.data)) : null);
+        if (!id) return 'This browser could not save the account.';
+        Profiles.switchTo(id); afterAccountSwitch(); return true;
+      } },
+    ],
+  });
+}
+function renameAccountDialog(id) {
+  const p = Profiles.get(id); if (!p) return;
+  TextModal.open({
+    title: 'Rename account', fields: [{ id: 'name', label: 'Name', value: p.name, max: 20 }],
+    buttons: [{ label: 'Cancel' }, { label: 'Save', primary: true, fn: v => { Profiles.rename(id, v.name); return true; } }],
+  });
+}
+function deleteAccountDialog(id) {
+  const p = Profiles.get(id); if (!p) return;
+  TextModal.open({
+    title: 'Remove "' + p.name + '"?',
+    text: 'This erases that account\'s progress from this browser for good. Copy its transfer code first if you might want it back.',
+    buttons: [{ label: 'Keep it', primary: true }, { label: 'Remove', danger: true, fn: () => { Profiles.remove(id); Sound.play('deny'); return true; } }],
+  });
+}
+function exportCodeDialog() {
+  const code = Profiles.exportCode();
+  TextModal.open({
+    title: 'Transfer code',
+    text: 'Copy this code, then on the other computer open Accounts and choose "Enter transfer code". It holds all of "' + Profiles.current().name + '"\'s progress.',
+    fields: [{ id: 'code', value: code, multiline: true, readonly: true }],
+    buttons: [
+      { label: 'Close' },
+      { label: 'Copy code', primary: true, fn: (v, m) => { copyText(code).then(ok => m.error(ok ? 'Copied!' : 'Select the code and copy it by hand.')); return false; } },
+    ],
+  });
+}
+function importCodeDialog() {
+  if (Profiles.full()) { toast('Account limit reached', 'Remove an account first (' + PROFILE_MAX + ' max)', 'ACCOUNTS'); return; }
+  TextModal.open({
+    title: 'Enter transfer code',
+    text: 'Paste a code from another computer. It becomes a new account here, so nothing on this device is replaced.',
+    fields: [{ id: 'code', multiline: true, placeholder: 'LW1.…' }],
+    buttons: [
+      { label: 'Cancel' },
+      { label: 'Add account', primary: true, fn: v => {
+        const r = Profiles.parseCode(v.code); if (r.error) return r.error;
+        let name = r.name; const taken = n => Profiles.list().some(q => q.name === n);
+        for (let i = 2; taken(name) && i < 99; i++) name = r.name.slice(0, 17) + ' ' + i;
+        const id = Profiles.create(name, r.save); if (!id) return 'This browser could not save the account.';
+        Profiles.switchTo(id); afterAccountSwitch(); return true;
+      } },
+    ],
+  });
+}
+function screenAccounts(c, t) {
+  drawMenuBG(c, t, 0.6);
+  txt(c, 'Accounts', W / 2, 80, 80, P.bone, { font: FONT_TITLE, lw: 10 });
+  txt(c, 'Each account keeps its own progress in this browser. Use a transfer code to move one to another computer.', W / 2, 150, 24, P.fog, { lw: 4 });
+  const modal = TextModal.isOpen();
+  const list = Profiles.list(), active = Profiles.current().id;
+  const rx = W / 2 - 600, rw = 840, rh = 76;
+  let y = 200;
+  for (const p of list) {
+    const isAct = p.id === active, d = Profiles.peek(p.id);
+    if (UI.button(c, 'acc_' + p.id, rx, y, rw, rh, '', {
+      noKey: modal,
+      draw: (c, w, h, foc) => {
+        panel(c, -w / 2, -h / 2, w, h, { fill: isAct ? '#3a2234' : foc ? '#4a2a3e' : '#2e2238', r: 16, innerCol: isAct || foc ? 'rgba(255,170,80,0.45)' : undefined });
+        if (foc && !modal) { rrect(c, -w / 2 - 5, -h / 2 - 5, w + 10, h + 10, 20); c.strokeStyle = P.flame; c.lineWidth = 3; c.stroke(); }
+        txt(c, p.name, -w / 2 + 28, -12, 32, isAct ? P.flame2 : P.bone, { align: 'left', lw: 5 });
+        txt(c, accountSummary(d), -w / 2 + 28, 20, 19, P.fog, { align: 'left', lw: 3 });
+        txt(c, isAct ? 'Playing' : 'Switch to', w / 2 - 26, 0, 22, isAct ? P.flame : P.lilac, { align: 'right', lw: 4 });
+      },
+    }) && !modal && !isAct) { Profiles.switchTo(p.id); afterAccountSwitch(); }
+    if (UI.button(c, 'accr_' + p.id, rx + rw + 16, y + 6, 160, rh - 12, 'Rename', { size: 24, noKey: modal }) && !modal) renameAccountDialog(p.id);
+    if (UI.button(c, 'accd_' + p.id, rx + rw + 192, y + 6, 160, rh - 12, 'Remove', { size: 24, noKey: modal, disabled: isAct, hot: '#5a1a2a' }) && !modal) deleteAccountDialog(p.id);
+    y += rh + 12;
+  }
+  const by = H - 110, bw = 330;
+  if (UI.button(c, 'acc_new', W / 2 - 520, by, bw, 64, 'New account', { size: 28, hot: '#5a2a36', noKey: modal, disabled: Profiles.full() }) && !modal) newAccountDialog();
+  if (UI.button(c, 'acc_exp', W / 2 - 170, by, bw, 64, 'Copy transfer code', { size: 26, noKey: modal }) && !modal) exportCodeDialog();
+  if (UI.button(c, 'acc_imp', W / 2 + 180, by, bw, 64, 'Enter transfer code', { size: 26, noKey: modal, disabled: Profiles.full() }) && !modal) importCodeDialog();
+  if (UI.button(c, 'back', 60, by, 220, 64, 'Back', { back: true, noKey: modal }) && !modal || (!modal && Input.backP() && UI.lockT <= 0)) { if (!UI.activated) Sound.play('uiBack'); go('title'); }
 }
 
 /* ------------------------------ GALLERY (debug) ------------------------------ */
