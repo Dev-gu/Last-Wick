@@ -211,7 +211,7 @@ function drawHUD(c, t) {
 
 /* ---------------------------- toasts ---------------------------- */
 const Toasts = [];
-function toast(title, sub) { Toasts.push({ title, sub, t: 0 }); Sound.play('unlock'); }
+function toast(title, sub, head) { Toasts.push({ title, sub, head, t: 0 }); Sound.play('unlock'); }
 function drawToasts(c, t) {
   let y = 190;
   for (let i = Toasts.length - 1; i >= 0; i--) { Toasts[i].t += 1 / 60; if (Toasts[i].t > 5) Toasts.splice(i, 1); }
@@ -219,7 +219,7 @@ function drawToasts(c, t) {
     const k = to.t / 5, sl = k < 0.06 ? (1 - k / 0.06) * 500 : k > 0.9 ? (k - 0.9) / 0.1 * 500 : 0;
     const x = W - 460 + sl;
     panel(c, x, y, 430, 92, { fill: '#2e1f2a', r: 16, stroke: OUT, innerCol: 'rgba(255,200,90,0.45)' });
-    txt(c, 'UNLOCKED', x + 24, y + 26, 20, P.gold, { align: 'left' });
+    txt(c, to.head || 'UNLOCKED', x + 24, y + 26, 20, P.gold, { align: 'left' });
     txt(c, to.title, x + 24, y + 56, 30, P.bone, { align: 'left' });
     txt(c, to.sub || '', x + 24, y + 80, 17, P.fog, { align: 'left', lw: 3 });
     y += 104;
@@ -319,4 +319,71 @@ function drawPadIcon(c, s, ok) {
   for (const [bx, by] of [[30, -12], [40, -2], [20, -2], [30, 8]]) { circ(c, bx, by, 4.5); c.fill(); }
   if (!ok) { c.strokeStyle = P.rose; c.lineWidth = 7; c.beginPath(); c.moveTo(-40, -36); c.lineTo(40, 44); c.stroke(); }
   c.restore();
+}
+
+/* ---- Text modal: a small HTML dialog over the canvas, for typing names and transfer codes ---- */
+const TextModal = {
+  el: null,
+  isOpen() { return !!this.el; },
+  // o: { title, text, fields: [{ id, label, value, multiline, readonly, max, placeholder }], check: { label, value },
+  //      buttons: [{ label, primary, danger, fn(values) -> true closes | string shows an error | false keeps open }] }
+  open(o) {
+    this.close();
+    const css = (e, s) => { e.style.cssText = s; return e; };
+    const back = css(document.createElement('div'), 'position:fixed;inset:0;background:rgba(6,3,9,0.78);display:flex;align-items:center;justify-content:center;z-index:50;font-family:' + FONT_UI.replace(/"/g, "'"));
+    const box = css(document.createElement('div'), 'background:#241a2e;border:3px solid #0b0710;border-radius:18px;box-shadow:0 10px 0 rgba(0,0,0,0.45),inset 0 0 0 2px rgba(255,190,110,0.25);padding:26px 30px;width:min(560px,90vw);color:#efe4cf;font-weight:700');
+    const h = css(document.createElement('div'), "font-family:'Pirata One',Georgia,serif;font-size:40px;font-weight:400;margin-bottom:8px;color:#efe4cf");
+    h.textContent = o.title; box.appendChild(h);
+    if (o.text) { const p = css(document.createElement('div'), 'font-size:19px;color:#b8a9c4;margin-bottom:14px;line-height:1.3'); p.textContent = o.text; box.appendChild(p); }
+    const inputs = {};
+    for (const f of o.fields || []) {
+      if (f.label) { const l = css(document.createElement('div'), 'font-size:18px;margin:10px 0 6px'); l.textContent = f.label; box.appendChild(l); }
+      const inp = css(document.createElement(f.multiline ? 'textarea' : 'input'), 'width:100%;box-sizing:border-box;background:#120a16;color:#ffe9c4;border:2px solid #4a2a3e;border-radius:10px;padding:10px 12px;font-family:' + (f.multiline ? 'monospace' : 'inherit') + ';font-size:' + (f.multiline ? 15 : 20) + 'px;font-weight:600;outline:none;' + (f.multiline ? 'height:130px;resize:none;word-break:break-all' : ''));
+      inp.value = f.value || ''; if (f.readonly) inp.readOnly = true; if (f.max) inp.maxLength = f.max; if (f.placeholder) inp.placeholder = f.placeholder;
+      inp.spellcheck = false; inp.autocomplete = 'off';
+      inp.addEventListener('focus', () => { inp.style.borderColor = '#ffaa50'; if (f.readonly) inp.select(); });
+      inp.addEventListener('blur', () => { inp.style.borderColor = '#4a2a3e'; });
+      box.appendChild(inp); inputs[f.id] = inp;
+    }
+    let check = null;
+    if (o.check) {
+      const lab = css(document.createElement('label'), 'display:flex;gap:10px;align-items:center;font-size:19px;margin-top:14px;cursor:pointer');
+      check = css(document.createElement('input'), 'width:22px;height:22px;accent-color:#ffaa50'); check.type = 'checkbox'; check.checked = !!o.check.value;
+      lab.appendChild(check); lab.appendChild(document.createTextNode(o.check.label)); box.appendChild(lab);
+    }
+    const err = css(document.createElement('div'), 'font-size:18px;color:#ff7a8a;min-height:24px;margin-top:10px'); box.appendChild(err);
+    const row = css(document.createElement('div'), 'display:flex;gap:12px;justify-content:flex-end;flex-wrap:wrap;margin-top:6px');
+    const values = () => { const v = {}; for (const k in inputs) v[k] = inputs[k].value; if (check) v.check = check.checked; return v; };
+    const run = b => { const r = b.fn ? b.fn(values(), { error: m => { err.textContent = m; } }) : true; if (r === true) this.close(); else if (typeof r === 'string') err.textContent = r; };
+    let primary = null;
+    for (const b of o.buttons) {
+      const btn = css(document.createElement('button'), 'font-family:inherit;font-size:22px;font-weight:700;color:#fff1d6;background:' + (b.danger ? '#6a1a2a' : b.primary ? '#5a2a36' : '#2e2238') + ';border:3px solid #0b0710;border-radius:14px;padding:10px 22px;cursor:pointer');
+      btn.textContent = b.label; btn.addEventListener('click', () => { Sound.play(b.primary || b.danger ? 'uiClick' : 'uiBack'); run(b); });
+      btn.addEventListener('mouseenter', () => { btn.style.boxShadow = '0 0 0 3px #ffaa50'; }); btn.addEventListener('mouseleave', () => { btn.style.boxShadow = ''; });
+      if (b.primary || b.danger) primary = primary || b;
+      row.appendChild(btn);
+    }
+    box.appendChild(row); back.appendChild(box);
+    // keep keys away from the game while typing
+    back.addEventListener('keydown', e => {
+      e.stopPropagation();
+      if (e.key === 'Escape') { e.preventDefault(); this.close(); }
+      else if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA' && e.target.tagName !== 'BUTTON' && primary) { e.preventDefault(); run(primary); }
+    });
+    back.addEventListener('keyup', e => e.stopPropagation());
+    back.addEventListener('mousedown', e => { if (e.target === back) this.close(); });
+    document.body.appendChild(back); this.el = back; Input.clear();
+    const first = Object.values(inputs)[0] || row.querySelector('button');
+    setTimeout(() => { if (first) { first.focus(); if (first.select && !first.readOnly) first.select(); } }, 30);
+    return { inputs, error: m => { err.textContent = m; } };
+  },
+  close() { if (this.el) { this.el.remove(); this.el = null; Input.clear(); if (UI) UI.lockT = 0.2; } },
+};
+function copyText(s) {
+  try { if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(s).then(() => true, () => copyTextOld(s)); } catch (e) { }
+  return Promise.resolve(copyTextOld(s));
+}
+function copyTextOld(s) {
+  const t = document.createElement('textarea'); t.value = s; t.style.cssText = 'position:fixed;left:-9999px'; document.body.appendChild(t); t.select();
+  let ok = false; try { ok = document.execCommand('copy'); } catch (e) { } t.remove(); return ok;
 }

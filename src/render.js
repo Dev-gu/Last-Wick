@@ -105,7 +105,7 @@ function lerpPos(o, a) { return [o.ox + (o.x - o.ox) * a, o.oy + (o.y - o.oy) * 
 function renderWorld(c, a, t) {
   const cam = G.cam;
   let cx = lerp(cam.ox, cam.x, a), cy = lerp(cam.oy, cam.y, a);
-  const sh = Save.data.settings.shake * (Save.data.settings.reduceFx ? 0.4 : 1);
+  const sh = Save.data.settings.shake > 0 ? Save.data.settings.shake * (Save.data.settings.reduceFx ? 0.4 : 1) : 0;
   const tr = G.trauma * G.trauma * sh;
   cx += (V() * 2 - 1) * 22 * tr; cy += (V() * 2 - 1) * 22 * tr;
   const rot = (V() * 2 - 1) * 0.012 * tr;

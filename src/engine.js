@@ -246,18 +246,104 @@ function defaultSave() {
     unlocks: { moth: false, sexton: false, hush: false, endless: false, hard: false, crown: false },
     weaponsUnlocked: { crows: false, needles: false, bell: false, ichor: false },
     stats: { kills: 0, runs: 0, deaths: 0, wins: 0, hardWins: 0, bestChapter: 0, bestEndless: 0, bestLevel: 0, bossKills: 0, coinsEarned: 0, playTime: 0, chests: 0, hardBest: 0 },
-    settings: { master: 0.8, music: 0.5, sfx: 0.8, shake: 1, reduceFx: false, colorblind: false, aim: 'auto', dmgNums: true, binds: null, rumble: true },
+    settings: { master: 0.8, music: 0.5, sfx: 0.8, shake: 1, camFollow: true, reduceFx: false, colorblind: false, aim: 'auto', dmgNums: true, binds: null, rumble: true },
     seen: {}, aimV2: false, seenTutorial: false, hardSelected: false, wearCrown: false, lastChar: 'wick',
   };
 }
-const Save = {
-  data: defaultSave(), ok: true,
-  load() {
+// ---- Accounts (profiles) ----
+// Each account on this device keeps its own save under its own localStorage key.
+// The first account always uses the original key (SAVE_KEY), so progress from
+// before accounts existed simply becomes that account: nothing is moved or reset.
+// Transfer codes carry a whole save to another browser or computer.
+const PROFILES_KEY = 'lastwick_profiles';
+const PROFILE_MAX = 8;
+const Profiles = {
+  idx: null,
+  init() {
+    let d = null;
+    try { d = JSON.parse(localStorage.getItem(PROFILES_KEY) || 'null'); } catch (e) { d = null; }
+    const valid = d && typeof d === 'object' && Array.isArray(d.list) && d.list.length &&
+      d.list.every(p => p && typeof p.id === 'string' && typeof p.key === 'string' && typeof p.name === 'string');
+    if (!valid) d = { v: 1, active: 'main', list: [{ id: 'main', name: 'Player 1', key: SAVE_KEY, created: Date.now() }] };
+    if (!d.list.find(p => p.key === SAVE_KEY)) d.list.unshift({ id: 'main', name: 'Player 1', key: SAVE_KEY, created: Date.now() });
+    if (!d.list.find(p => p.id === d.active)) d.active = d.list[0].id;
+    this.idx = d; this.write();
+  },
+  write() { try { localStorage.setItem(PROFILES_KEY, JSON.stringify(this.idx)); } catch (e) { } },
+  list() { return this.idx.list; },
+  current() { return this.idx.list.find(p => p.id === this.idx.active) || this.idx.list[0]; },
+  get(id) { return this.idx.list.find(p => p.id === id); },
+  cleanName(name, fallback) { name = String(name || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 20); return name || fallback; },
+  full() { return this.idx.list.length >= PROFILE_MAX; },
+  // read another account's save without switching to it (for the account list)
+  peek(id) {
+    const p = this.get(id); if (!p) return null;
+    if (p.id === this.idx.active) return Save.data;
+    try { const d = JSON.parse(localStorage.getItem(p.key) || 'null'); return d && d.v === 1 ? d : null; } catch (e) { return null; }
+  },
+  // copyData: a save object to start the account with (e.g. this device's progress), or null for a fresh start
+  create(name, copyData) {
+    if (this.full()) return null;
+    const id = 'p' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+    const p = { id, name: this.cleanName(name, 'Player ' + (this.idx.list.length + 1)), key: SAVE_KEY + '_' + id, created: Date.now() };
+    // a fresh account still keeps this device's settings (shake, camera, volume, keys)
+    if (!copyData) { copyData = defaultSave(); copyData.aimV2 = true; copyData.settings = JSON.parse(JSON.stringify(Save.data.settings)); }
+    try { localStorage.setItem(p.key, JSON.stringify(copyData)); } catch (e) { return null; }
+    this.idx.list.push(p); this.write();
+    return id;
+  },
+  rename(id, name) { const p = this.get(id); if (p) { p.name = this.cleanName(name, p.name); this.write(); } },
+  switchTo(id) {
+    const p = this.get(id); if (!p || id === this.idx.active) return false;
+    Save.write();
+    this.idx.active = id; this.write();
+    Save.load();
+    return true;
+  },
+  // only an account you are not using can be removed, and never the last one
+  remove(id) {
+    const p = this.get(id); if (!p || id === this.idx.active || this.idx.list.length < 2) return false;
+    try { localStorage.removeItem(p.key); } catch (e) { }
+    this.idx.list = this.idx.list.filter(q => q !== p); this.write();
+    return true;
+  },
+  // transfer codes: LW1.<base64 json>.<checksum>
+  hash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); },
+  exportCode() {
+    const json = JSON.stringify({ n: this.current().name, s: Save.data });
+    const b64 = btoa(unescape(encodeURIComponent(json)));
+    return 'LW1.' + b64 + '.' + this.hash(b64);
+  },
+  // returns { name, save } or { error }
+  parseCode(code) {
+    code = String(code || '').replace(/\s+/g, '');
+    const m = /^LW1\.([A-Za-z0-9+/=]+)\.([a-z0-9]+)$/.exec(code);
+    if (!m) return { error: 'That does not look like a Last Wick transfer code.' };
+    if (this.hash(m[1]) !== m[2]) return { error: 'The code is incomplete or was changed. Copy the whole code again.' };
     try {
-      const raw = localStorage.getItem(SAVE_KEY);
+      const d = JSON.parse(decodeURIComponent(escape(atob(m[1]))));
+      if (!d || !d.s || typeof d.s !== 'object' || d.s.v !== 1) return { error: 'This code is from an unknown version of the game.' };
+      return { name: this.cleanName(d.n, 'Imported'), save: d.s };
+    } catch (e) { return { error: 'The code could not be read. Copy the whole code again.' }; }
+  },
+};
+
+const Save = {
+  data: defaultSave(), ok: true, key: SAVE_KEY,
+  load() {
+    this.data = defaultSave();
+    try { if (!Profiles.idx) Profiles.init(); this.key = Profiles.current().key; } catch (e) { this.key = SAVE_KEY; }
+    try {
+      const raw = localStorage.getItem(this.key);
       if (raw) {
-        const d = JSON.parse(raw);
-        if (d && typeof d === 'object' && d.v === 1) this.data = this.merge(defaultSave(), d);
+        let d = null;
+        try { d = JSON.parse(raw); } catch (e) { try { localStorage.setItem(this.key + '_unreadable_' + Date.now(), raw); } catch (e2) { } }
+        if (d && typeof d === 'object' && d.v === 1) {
+          this.data = this.merge(defaultSave(), d);
+          // players who had turned shake off before the separate camera option existed
+          // wanted a still screen: keep the camera still for them too
+          if (d.settings && d.settings.camFollow === undefined && d.settings.shake === 0) this.data.settings.camFollow = false;
+        }
       }
     } catch (e) { this.ok = false; }
     // v2: auto-fire at the nearest foe is the default aim; move older saves over once
@@ -278,7 +364,7 @@ const Save = {
     return base;
   },
   write() {
-    try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.data)); } catch (e) { this.ok = false; }
+    try { localStorage.setItem(this.key, JSON.stringify(this.data)); } catch (e) { this.ok = false; }
   },
   reset() { const s = this.data.settings; this.data = defaultSave(); this.data.settings = s; this.write(); },
   applyBinds() {

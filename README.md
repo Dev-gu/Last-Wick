@@ -29,6 +29,12 @@ Plug in any standard controller (Xbox, PlayStation, Switch Pro) and press a butt
 
 Vibration can be turned off in Settings > Controller. Unplugging the controller mid-run pauses the game.
 
+### Comfort
+**Screen shake** and **Camera lock-on sway** (the camera leaning toward whatever your weapons lock onto) are separate switches in Settings. With both off the camera stays perfectly still on your character. Players who had shake off before this option existed get the still camera automatically.
+
+### Accounts and saves
+Title screen > **Accounts**. Each account keeps its own progress in this browser, so several people can share one computer. Progress from before accounts existed becomes the first account automatically, untouched. **New account** can bring along the current account's progress (as a copy) or start fresh. To move progress to another computer or browser, use **Copy transfer code** there and **Enter transfer code** on the other one: the code becomes a new account, so it never replaces anything. Saves live in the browser's local storage, so clearing site data erases them; keep a transfer code as a backup.
+
 ## What's in it
 - **Campaign:** 8 chapters, about 2 hours, each with its own biome, creatures, story whispers, a boss and a page from the gravekeeper's journal. Old Tallow's candle market sits between chapters.
 - **Endless Night:** unlocked by clearing Chapter I. Every biome and boss cycles with rising difficulty.
@@ -36,7 +42,7 @@ Vibration can be turned off in Settings > Controller. Unplugging the controller 
 - **Dread:** the dead scale with *your* power. Every weapon level and relic stack raises Dread. From Chapter II on, enemies are also matched to your build's real damage output: if you outgrow a chapter, they get tougher, hit harder, come in larger numbers and shrug off knockback. From Chapter III, going untouched for a while builds pressure (shown as ▲ next to Dread) until the dark finds a way through.
 - **Range:** every weapon has a range. Raise it with the Lantern Lens relic, the Far Sight shrine upgrade and weapon level-ups.
 - **Creatures:** 32 enemy types and 8 bosses, plus 6 variant types (Swift, Hulking, Warded, Splitting, Vengeful, Gilded) that show up more as you go deeper. A Bestiary records what you've banished.
-- **Builds:** 10 weapons (levels 1 to 6), 13 relics, treasure chests, rerolls and a shop.
+- **Builds:** 10 weapons (levels 1 to 6), 13 relics, treasure chests, rerolls and a shop. In Chapter I, your character's own weapon shows up about three times as often in level-up choices.
 - **Lore:** a codex on the title screen with 90 pages about Gloam, its people, its eight places, every creature and boss, and every weapon and relic. Pages unlock as you play, and the Bestiary shows each creature's story. The full text is in the [Lore](#lore) section below.
 - **Unlockables:** 3 extra characters (Moth, Sexton, Hush), 4 extra weapons, Ninefold's Crown, and the Wax Shrine's permanent upgrades, including a once-per-run revive.
 
