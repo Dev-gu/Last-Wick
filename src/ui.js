@@ -7,6 +7,7 @@ const FONT_UI = '"Grenze", Georgia, "Times New Roman", serif';
 
 function txt(c, s, x, y, size, col, o) {
   o = o || {};
+  if (Screen.compact && size < 19) size = 19; // nothing smaller stays readable on a phone
   c.font = `${o.weight || 700} ${size}px ${o.font || FONT_UI}`;
   c.textAlign = o.align || 'center'; c.textBaseline = o.base || 'middle';
   if (o.outline !== false) { c.lineJoin = 'round'; c.lineWidth = o.lw || Math.max(4, size * 0.16); c.strokeStyle = o.stroke || OUT; c.strokeText(s, x, y); }
@@ -37,10 +38,12 @@ const UI = {
   button(c, id, x, y, w, h, label, o) {
     o = o || {};
     const idx = this.items.length;
-    this.items.push({ id, x, y, w, h, disabled: o.disabled });
+    const sc = Scroll.cur;
+    this.items.push({ id, x, y: sc ? y - sc.y : y, w, h, disabled: o.disabled, sc });
     const m = Input.mouse;
     const inside = m.x >= x && m.x <= x + w && m.y >= y && m.y <= y + h && (!o.clip || (m.y >= o.clip[0] && m.y <= o.clip[1]));
-    if (inside && (performance.now() / 1000 - m.lastMove < 0.05 || m.pressed) && this.focus !== idx) { this.focus = idx; Sound.play('uiHover'); }
+    const hover = performance.now() / 1000 - m.lastMove < 0.05 && !(Input.usingTouch() && (sc || o.clip)); // a finger in a list may be about to scroll
+    if (inside && (hover || m.pressed) && this.focus !== idx) { this.focus = idx; Sound.play('uiHover'); }
     const foc = this.focus === idx;
     const a = this.anim[id] || (this.anim[id] = { h: 0, p: 0 });
     a.h = lerp(a.h, foc ? 1 : 0, 0.25); a.p *= 0.8;
@@ -91,7 +94,11 @@ const UI = {
       for (let i = 0; i < n; i++) { const it = this.items[i], ix = it.x + it.w / 2, iy = it.y + it.h / 2; const along = -((ix - cx) * dir[0] + (iy - cy) * dir[1]); const perp = Math.abs((ix - cx) * dir[1] - (iy - cy) * dir[0]); if (perp < 60 && along > fs2) { fs2 = along; far = i; } }
       best = far >= 0 && far !== this.focus ? far : -1;
     }
-    if (best >= 0) { this.focus = best; Sound.play('uiHover'); }
+    if (best >= 0) {
+      this.focus = best; Sound.play('uiHover');
+      const it = this.items[best];
+      if (it.sc) { const b = it.sc.box; if (it.y < b.y + 12) it.sc.y += it.y - b.y - 12; else if (it.y + it.h > b.y + b.h - 12) it.sc.y += it.y + it.h - b.y - b.h + 12; it.sc.v = 0; }
+    }
   },
 };
 
@@ -136,31 +143,32 @@ function drawHUD(c, t) {
     if (id) { c.save(); c.translate(x + 20, y + 80); Icons[RELICS[id].icon](c, 30, t); c.restore(); txt(c, String(G.relics[id]), x + 34, y + 94, 16, P.lilac, { lw: 4 }); }
     x += 46;
   }
-  // right side: timer, chapter, kills, coins
+  // right side: timer, chapter, kills, coins (left of the pause button on touch screens)
+  const RX = W - Touch.hudPad(), small = Screen.compact;
   const C = chapterDef();
   const timeShown = G.mode === 'endless' ? G.total : G.time;
-  txt(c, fmtTime(timeShown), W - 40, 56, 50, P.bone, { align: 'right', font: FONT_TITLE });
-  txt(c, (G.mode === 'endless' ? 'Endless Night · ' : 'Chapter ' + C.num + ' · ') + C.name + (G.hard ? ' · HARD' : ''), W - 40, 96, 22, G.hard ? P.rose : P.fog, { align: 'right' });
+  txt(c, fmtTime(timeShown), RX - 40, 56, 50, P.bone, { align: 'right', font: FONT_TITLE });
+  txt(c, (G.mode === 'endless' ? 'Endless Night · ' : 'Chapter ' + C.num + ' · ') + C.name + (G.hard ? ' · HARD' : ''), RX - 40, 96, 22, G.hard ? P.rose : P.fog, { align: 'right' });
   // laid out right to left so long kill and coin counts never collide
   G.coinDisp = G.coinDisp === undefined ? G.coins : lerp(G.coinDisp, G.coins, 0.2);
   const coinStr = String(Math.round(G.coinDisp)), killStr = String(G.kills);
   c.font = `700 26px ${FONT_UI}`;
   const coinW = c.measureText(coinStr).width, killW = c.measureText(killStr).width;
-  c.save(); c.translate(W - 56, 132); Icons.coin(c, 26); c.restore();
-  txt(c, coinStr, W - 76, 133, 26, P.gold, { align: 'right' });
-  const killR = W - 76 - coinW - 36;
+  c.save(); c.translate(RX - 56, 132); Icons.coin(c, 26); c.restore();
+  txt(c, coinStr, RX - 76, 133, 26, P.gold, { align: 'right' });
+  const killR = RX - 76 - coinW - 36;
   txt(c, killStr, killR, 133, 26, P.bone, { align: 'right' });
   c.save(); c.translate(killR - killW - 22, 132); Icons.skull(c, 26); c.restore();
-  { const D = dreadShown(); txt(c, 'Dread ' + D + ((G.pressure || 0) > 0.5 ? ' ▲' : ''), W - 40, 168, 22, D > 40 ? P.rose : D > 20 ? P.flame : P.lilac, { align: 'right' }); }
+  { const D = dreadShown(); txt(c, 'Dread ' + D + ((G.pressure || 0) > 0.5 ? ' ▲' : ''), RX - 40, 168, 22, D > 40 ? P.rose : D > 20 ? P.flame : P.lilac, { align: 'right' }); }
   // boss countdown or boss bar
   if (G.mode !== 'endless' && !G.bossSpawned) {
     const left = C.bossAt - G.time;
-    if (left < 30) txt(c, 'Something stirs below... ' + Math.ceil(left), W / 2, 50, 28, P.rose, {});
+    if (left < 30) txt(c, 'Something stirs below... ' + Math.ceil(left), W / 2, small ? 120 : 50, 28, P.rose, {});
   }
-  if (G.mode === 'endless' && !G.bossSpawned) { const left = C.bossAt - G.time; if (left < 20) txt(c, 'A great horror approaches... ' + Math.ceil(left), W / 2, 50, 28, P.rose); }
+  if (G.mode === 'endless' && !G.bossSpawned) { const left = C.bossAt - G.time; if (left < 20) txt(c, 'A great horror approaches... ' + Math.ceil(left), W / 2, small ? 120 : 50, 28, P.rose); }
   const b = G.boss;
   if (b && !b.dead && b.state !== 'intro') {
-    const bw = 900, bx = W / 2 - bw / 2, by = H - 74;
+    const bw = small ? W - 2 * 340 : 900, bx = W / 2 - bw / 2, by = H - (small ? 50 : 74); // between the thumbs on a phone
     txt(c, b.def.name, W / 2, by - 22, 34, P.bone, { font: FONT_TITLE });
     panel(c, bx, by, bw, 30, { fill: '#1a1020', r: 10, inner: false });
     c.save(); rrect(c, bx + 4, by + 4, bw - 8, 22, 6); c.clip();
@@ -170,7 +178,7 @@ function drawHUD(c, t) {
     if (b.id !== 'queen') { c.fillStyle = OUT; c.fillRect(bx + bw * 0.5 - 2, by + 2, 4, 26); } else { c.fillStyle = OUT; c.fillRect(bx + bw * 0.65 - 2, by + 2, 4, 26); c.fillRect(bx + bw * 0.3 - 2, by + 2, 4, 26); }
   }
   // banners
-  let by2 = 230;
+  let by2 = small ? 190 : 230;
   for (const bn of (App.overlay ? [] : FX.banners)) {
     const k = bn.t / bn.life, a = k < 0.12 ? k / 0.12 : k > 0.8 ? (1 - k) / 0.2 : 1;
     c.globalAlpha = a;
@@ -199,8 +207,8 @@ function drawHUD(c, t) {
     if (G.total >= h.t) {
       h.shown = (h.shown || 0) + 1 / 60;
       const k = h.shown / 5.5, a = k < 0.1 ? k / 0.1 : k > 0.85 ? (1 - k) / 0.15 : 1;
-      c.globalAlpha = a; panel(c, W / 2 - 380, H - 290, 760, 100, { fill: 'rgba(30,20,38,0.92)', r: 18 });
-      txt(c, promptStr(h.text), W / 2, H - 255, 36, P.flame2); txt(c, promptStr(h.sub), W / 2, H - 215, 24, P.bone); c.globalAlpha = 1;
+      c.globalAlpha = a; const hy2 = small ? H - 200 : H - 290; panel(c, W / 2 - 380, hy2, 760, 100, { fill: 'rgba(30,20,38,0.92)', r: 18 });
+      txt(c, promptStr(h.text), W / 2, hy2 + 35, 36, P.flame2); txt(c, promptStr(h.sub), W / 2, hy2 + 75, 24, P.bone); c.globalAlpha = 1;
       if (k >= 1) { G.hints.shift(); if (!G.hints.length) { Save.data.seenTutorial = true; Save.write(); } }
     }
   }
@@ -264,6 +272,7 @@ function keyCap(c, label, x, y, s) {
 }
 // a centered row of prompts: items are { pad, key, label }; shows pad glyphs or key caps for the active device
 function promptBar(c, items, cx, y, s) {
+  if (Input.usingTouch()) return; // fingers need no button names
   s = s || 34;
   const pad = Input.usingPad(), list = items.filter(it => pad ? it.pad : it.key);
   if (!list.length) return;
@@ -281,6 +290,7 @@ function promptBar(c, items, cx, y, s) {
 }
 // device-aware words for tutorial text: {move} {dash} {aim}
 function promptStr(s) {
+  if (Input.usingTouch()) return s.replace('{move}', 'Drag on the left side').replace('{dash}', 'Tap the right side').replace('{aim}', 'They seek the nearest foe on their own. Just move and dodge');
   const pad = Input.usingPad(), bk = n => (Input.binds[n][0] || '').replace('Key', '').replace('Space', 'SPACE');
   return s.replace('{move}', pad ? 'Left stick' : 'WASD').replace('{dash}', pad ? 'A or RB' : bk('dash'))
     .replace('{aim}', pad ? 'Tilt the right stick to aim, or let them seek the nearest foe' : 'Move the mouse to aim, or let them seek the nearest foe');
@@ -331,14 +341,14 @@ const TextModal = {
     this.close();
     const css = (e, s) => { e.style.cssText = s; return e; };
     const back = css(document.createElement('div'), 'position:fixed;inset:0;background:rgba(6,3,9,0.78);display:flex;align-items:center;justify-content:center;z-index:50;font-family:' + FONT_UI.replace(/"/g, "'"));
-    const box = css(document.createElement('div'), 'background:#241a2e;border:3px solid #0b0710;border-radius:18px;box-shadow:0 10px 0 rgba(0,0,0,0.45),inset 0 0 0 2px rgba(255,190,110,0.25);padding:26px 30px;width:min(560px,90vw);color:#efe4cf;font-weight:700');
-    const h = css(document.createElement('div'), "font-family:'Pirata One',Georgia,serif;font-size:40px;font-weight:400;margin-bottom:8px;color:#efe4cf");
+    const box = css(document.createElement('div'), 'background:#241a2e;border:3px solid #0b0710;border-radius:18px;box-shadow:0 10px 0 rgba(0,0,0,0.45),inset 0 0 0 2px rgba(255,190,110,0.25);padding:min(26px,3vh) 30px;width:min(560px,90vw);box-sizing:border-box;max-height:96vh;max-height:96dvh;overflow:auto;color:#efe4cf;font-weight:700');
+    const h = css(document.createElement('div'), "font-family:'Pirata One',Georgia,serif;font-size:min(40px,10vh);font-weight:400;margin-bottom:min(8px,1vh);color:#efe4cf");
     h.textContent = o.title; box.appendChild(h);
     if (o.text) { const p = css(document.createElement('div'), 'font-size:19px;color:#b8a9c4;margin-bottom:14px;line-height:1.3'); p.textContent = o.text; box.appendChild(p); }
     const inputs = {};
     for (const f of o.fields || []) {
       if (f.label) { const l = css(document.createElement('div'), 'font-size:18px;margin:10px 0 6px'); l.textContent = f.label; box.appendChild(l); }
-      const inp = css(document.createElement(f.multiline ? 'textarea' : 'input'), 'width:100%;box-sizing:border-box;background:#120a16;color:#ffe9c4;border:2px solid #4a2a3e;border-radius:10px;padding:10px 12px;font-family:' + (f.multiline ? 'monospace' : 'inherit') + ';font-size:' + (f.multiline ? 15 : 20) + 'px;font-weight:600;outline:none;' + (f.multiline ? 'height:130px;resize:none;word-break:break-all' : ''));
+      const inp = css(document.createElement(f.multiline ? 'textarea' : 'input'), 'width:100%;box-sizing:border-box;background:#120a16;color:#ffe9c4;border:2px solid #4a2a3e;border-radius:10px;padding:10px 12px;font-family:' + (f.multiline ? 'monospace' : 'inherit') + ';font-size:' + (f.multiline ? 16 : 20) + 'px;font-weight:600;outline:none;' + (f.multiline ? 'height:min(130px,26vh);resize:none;word-break:break-all' : ''));
       inp.value = f.value || ''; if (f.readonly) inp.readOnly = true; if (f.max) inp.maxLength = f.max; if (f.placeholder) inp.placeholder = f.placeholder;
       inp.spellcheck = false; inp.autocomplete = 'off';
       inp.addEventListener('focus', () => { inp.style.borderColor = '#ffaa50'; if (f.readonly) inp.select(); });
@@ -352,7 +362,7 @@ const TextModal = {
       lab.appendChild(check); lab.appendChild(document.createTextNode(o.check.label)); box.appendChild(lab);
     }
     const err = css(document.createElement('div'), 'font-size:18px;color:#ff7a8a;min-height:24px;margin-top:10px'); box.appendChild(err);
-    const row = css(document.createElement('div'), 'display:flex;gap:12px;justify-content:flex-end;flex-wrap:wrap;margin-top:6px');
+    const row = css(document.createElement('div'), 'display:flex;gap:12px;justify-content:flex-end;flex-wrap:wrap;margin-top:6px;position:sticky;bottom:0;background:#241a2e;padding:6px 0');
     const values = () => { const v = {}; for (const k in inputs) v[k] = inputs[k].value; if (check) v.check = check.checked; return v; };
     const run = b => { const r = b.fn ? b.fn(values(), { error: m => { err.textContent = m; } }) : true; if (r === true) this.close(); else if (typeof r === 'string') err.textContent = r; };
     let primary = null;

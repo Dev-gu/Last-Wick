@@ -2,7 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <title>Last Wick</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -11,8 +15,8 @@
   :root { --bg: #000000; --fg: #efe4cf; }
   @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #000000; --fg: #efe4cf; } }
   :root[data-theme="dark"] { --bg: #000000; --fg: #efe4cf; }
-  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); }
-  canvas { display: block; cursor: default; touch-action: none; }
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none; -webkit-text-size-adjust: 100%; background: var(--bg); color: var(--fg); }
+  canvas { display: block; cursor: default; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
   canvas.play { cursor: none; }
   canvas.padmode { cursor: none; }
 </style>
@@ -27,7 +31,8 @@
    ENGINE — math, RNG, screen scaling, input (keyboard/mouse/gamepad),
    pools, spatial hash, save storage.
    ========================================================================= */
-const W = 1920, H = 1080, TAU = Math.PI * 2, DT = 1 / 60;
+let W = 1920, H = 1080; // the logical screen; Screen.resize() changes it on phones
+const TAU = Math.PI * 2, DT = 1 / 60;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const lerp = (a, b, t) => a + (b - a) * t;
 const dist2 = (ax, ay, bx, by) => { const dx = ax - bx, dy = ay - by; return dx * dx + dy * dy; };
@@ -71,38 +76,68 @@ function weighted(list, wf) {
 }
 
 // ---- Screen: fixed logical 1920x1080, letterboxed, DPR aware ----
+// Phones get a compact screen instead: 720 units tall and as wide as the phone, so
+// text and buttons come out about 1.5x bigger. Held upright, a phone gets the game
+// drawn sideways, so it plays even with rotation lock on.
+const PHONE_MAX = 560; // shortest side in CSS px that still counts as a phone
 const Screen = {
   canvas: null, ctx: null, scale: 1, ox: 0, oy: 0, dpr: 1, px: 1,
+  touch: false, compact: false, rot: false, quality: 1, slowN: 0,
   init() {
     this.canvas = document.getElementById('game');
     this.ctx = this.canvas.getContext('2d', { alpha: false });
+    this.touch = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
+    if (this.touch) Input.lastDevice = 'touch';
     window.addEventListener('resize', () => this.resize());
+    // some phones report the old size until the turn has finished
+    window.addEventListener('orientationchange', () => { Touch.clear(); setTimeout(() => this.resize(), 100); setTimeout(() => this.resize(), 500); });
     this.resize();
   },
+  sawTouch() {
+    if (this.touch) return;
+    if (Math.min(window.innerWidth, window.innerHeight) < PHONE_MAX) { this.touch = true; this.resize(); }
+  },
   resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const iw = Math.max(1, window.innerWidth), ih = Math.max(1, window.innerHeight);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2) * this.quality;
+    const cw = Math.max(1, window.innerWidth), ch = Math.max(1, window.innerHeight);
+    this.compact = this.touch && Math.min(cw, ch) < PHONE_MAX;
+    this.rot = this.compact && ch > cw;
+    const iw = this.rot ? ch : cw, ih = this.rot ? cw : ch;
+    H = this.compact ? 720 : 1080;
+    W = this.compact ? Math.round(clamp(H * iw / ih, 1280, 1728)) : 1920;
+    ZOOM = this.compact ? ZOOM_FULL * W / 1920 * 0.94 : ZOOM_FULL;
     this.dpr = dpr;
-    this.canvas.width = Math.round(iw * dpr);
-    this.canvas.height = Math.round(ih * dpr);
-    this.canvas.style.width = iw + 'px';
-    this.canvas.style.height = ih + 'px';
+    this.canvas.width = Math.round(cw * dpr);
+    this.canvas.height = Math.round(ch * dpr);
+    this.canvas.style.width = cw + 'px';
+    this.canvas.style.height = ch + 'px';
+    this.cw = cw;
     this.scale = Math.min(iw / W, ih / H);
     this.ox = (iw - W * this.scale) / 2;
     this.oy = (ih - H * this.scale) / 2;
     this.px = this.scale * dpr;
   },
+  // touch devices that cannot keep up draw at a lower resolution
+  watchFps(fps) {
+    if (!this.touch || this.quality <= 0.5) return;
+    this.slowN = fps < 42 ? this.slowN + 1 : 0;
+    if (this.slowN >= 4) { this.slowN = 0; this.quality = Math.max(0.5, this.quality * 0.8); this.resize(); }
+  },
   begin() {
-    const c = this.ctx;
+    const c = this.ctx, p = this.px, ox = this.ox * this.dpr, oy = this.oy * this.dpr;
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.fillStyle = '#000';
     c.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    c.setTransform(this.px, 0, 0, this.px, this.ox * this.dpr, this.oy * this.dpr);
+    if (this.rot) c.setTransform(0, p, -p, 0, this.canvas.width - oy, ox);
+    else c.setTransform(p, 0, 0, p, ox, oy);
     c.save();
     c.beginPath(); c.rect(0, 0, W, H); c.clip();
   },
   end() { this.ctx.restore(); },
-  toLogical(px, py) { return [(px - this.ox) / this.scale, (py - this.oy) / this.scale]; },
+  toLogical(px, py) {
+    if (this.rot) { const x = py; py = this.cw - px; px = x; }
+    return [(px - this.ox) / this.scale, (py - this.oy) / this.scale];
+  },
 };
 
 // ---- Input ----
@@ -141,20 +176,19 @@ const Input = {
     window.addEventListener('gamepaddisconnected', e => { this.padEvents.push({ on: false, id: e.gamepad.id }); });
     canvas.addEventListener('contextmenu', e => e.preventDefault());
     canvas.addEventListener('wheel', e => { this.mouse.wheel += Math.sign(e.deltaY); e.preventDefault(); }, { passive: false });
-    // touch: tap acts as a click for menus
-    canvas.addEventListener('touchstart', e => { const t = e.changedTouches[0]; pos(t); this.mouse.pressed = true; this.mouse.down = true; this.anyPressed = true; e.preventDefault(); }, { passive: false });
-    canvas.addEventListener('touchend', e => { this.mouse.down = false; this.mouse.released = true; e.preventDefault(); }, { passive: false });
+    Touch.init(canvas);
   },
   clear() {
     for (const k in this.down) this.down[k] = false;
     this.mouse.down = false;
+    Touch.clear();
   },
   key(code) { return !!this.down[code]; },
   keyP(code) { return !!this.pressed[code]; },
   act(name) { const b = this.binds[name]; for (let i = 0; i < b.length; i++) if (this.down[b[i]]) return true; return false; },
   actP(name) { const b = this.binds[name]; for (let i = 0; i < b.length; i++) if (this.pressed[b[i]]) return true; return false; },
   gpP(i) { return !!this.gp.pressed[i]; },
-  // movement vector (normalized), keyboard + left stick
+  // movement vector (normalized), keyboard + left stick + thumbstick
   move() {
     let x = (this.act('right') ? 1 : 0) - (this.act('left') ? 1 : 0);
     let y = (this.act('down') ? 1 : 0) - (this.act('up') ? 1 : 0);
@@ -163,6 +197,7 @@ const Input = {
       if (m > 0.2) { const s = Math.min(1, (m - 0.2) / 0.8) / m; x += gx * s; y += gy * s; }
       if (this.gp.btn[14]) x -= 1; if (this.gp.btn[15]) x += 1; if (this.gp.btn[12]) y -= 1; if (this.gp.btn[13]) y += 1;
     }
+    const tm = Touch.move(); x += tm[0]; y += tm[1];
     const l = Math.hypot(x, y);
     if (l > 1) { x /= l; y /= l; }
     return [x, y];
@@ -173,7 +208,7 @@ const Input = {
     for (let i = 0; i < gps.length; i++) if (gps[i] && gps[i].connected) { g = gps[i]; break; }
     const gp = this.gp;
     gp.prev = gp.btn; gp.btn = []; gp.pressed = [];
-    if (!g) { gp.connected = false; gp.index = -1; if (this.lastDevice === 'pad') this.lastDevice = 'kb'; return; }
+    if (!g) { gp.connected = false; gp.index = -1; if (this.lastDevice === 'pad') this.lastDevice = Screen.touch ? 'touch' : 'kb'; return; }
     gp.connected = true; gp.index = g.index; gp.id = g.id;
     gp.lx = g.axes[0] || 0; gp.ly = g.axes[1] || 0; gp.rx = g.axes[2] || 0; gp.ry = g.axes[3] || 0;
     for (let i = 0; i < g.buttons.length; i++) {
@@ -186,10 +221,14 @@ const Input = {
     if (Math.hypot(gp.lx, gp.ly) > 0.4 || Math.hypot(gp.rx, gp.ry) > 0.5) this.lastDevice = 'pad';
   },
   usingPad() { return this.gp.connected && this.lastDevice === 'pad'; },
+  usingTouch() { return this.lastDevice === 'touch'; },
   // dual-motor rumble; weaker requests never cut off a stronger one that is still playing
   rumble(strong, weak, ms) {
     try {
-      if (!this.gp.connected || !Save.data.settings.rumble) return;
+      if (!Save.data.settings.rumble) return;
+      // phones that can vibrate only buzz for the big moments
+      if (this.usingTouch()) { if (strong >= 0.4 && navigator.vibrate) navigator.vibrate(Math.min(ms, 300) * 0.5); return; }
+      if (!this.gp.connected) return;
       const now = performance.now();
       if (now < this.rumbleUntil && Math.max(strong, weak) < this.rumbleMag) return;
       const g = navigator.getGamepads()[this.gp.index], va = g && g.vibrationActuator;
@@ -222,6 +261,7 @@ const Input = {
     for (const k in this.pressed) delete this.pressed[k];
     this.mouse.pressed = false; this.mouse.released = false; this.mouse.rpressed = false; this.mouse.wheel = 0;
     this.anyPressed = false;
+    Touch.endFrame();
     for (const k in this._stickNow) this._stickNow[k] = false;
   },
 };
@@ -407,7 +447,7 @@ const Sound = {
   noise: null, started: false, voices: Object.create(null), muted: false,
 
   start() {
-    if (this.started) { if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume(); return; }
+    if (this.started) { if (this.ctx && this.ctx.state !== 'running') { const r = this.ctx.resume(); if (r && r.catch) r.catch(() => { }); } return; }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     try { this.ctx = new AC(); } catch (e) { return; }
@@ -3792,7 +3832,8 @@ function hurtPlayer(dmg, sx, sy) {
       for (const e of G.enemies) if (dist2(e.x, e.y, p.x, p.y) < 420 * 420) damageEnemy(e, 999 * chapterDef().hp, p.x, p.y, 600, { noCrit: true });
       Sound.play('levelup');
     } else {
-      p.hp = 0; G.dead = true; G.deadT = 0; RunSave.clear(); // a death ends the run for good Input.rumble(1, 1, 700); G.slow = 0.25; G.slowT = 1.8;
+      p.hp = 0; G.dead = true; G.deadT = 0; RunSave.clear(); // a death ends the run for good
+      Input.rumble(1, 1, 700); G.slow = 0.25; G.slowT = 1.8;
       Sound.play('gameOver'); Music.set('none');
       FX.burst(p.x, p.y - 20, 40, { col: P.wax, spd: 380, life: 1, size: 5, grav: 400 });
       FX.smoke(p.x, p.y - 40, 12);
@@ -3860,7 +3901,7 @@ function updateAim() {
   const now = performance.now() / 1000;
   const gp = Input.gp;
   if (gp.connected && Math.hypot(gp.rx, gp.ry) > 0.35) { p.aim = Math.atan2(gp.ry, gp.rx); p.aimMode = 'stick'; return; }
-  const useMouse = set.aim === 'mouse' || (set.aim === 'hybrid' && now - Input.mouse.lastMove < 2.5 && Input.lastDevice !== 'pad');
+  const useMouse = !Input.usingTouch() && (set.aim === 'mouse' || (set.aim === 'hybrid' && now - Input.mouse.lastMove < 2.5 && Input.lastDevice !== 'pad'));
   if (useMouse) {
     const Z = ZOOM, sx = W / 2 + (p.x - G.cam.x) * Z, sy = H / 2 + (p.y - G.cam.y - 12) * Z;
     p.aim = Math.atan2(Input.mouse.y - sy, Input.mouse.x - sx); p.aimMode = 'mouse';
@@ -5131,7 +5172,8 @@ function initRenderAssets() {
   for (let i = 0; i < id.data.length; i += 4) { const n = Math.random() * 255; id.data[i] = id.data[i + 1] = id.data[i + 2] = n; id.data[i + 3] = 22; }
   gc.putImageData(id, 0, 0);
 }
-const ZOOM = 1.32;
+const ZOOM_FULL = 1.32;
+let ZOOM = ZOOM_FULL; // set by Screen.resize()
 const DANGER = () => Save.data.settings.colorblind ? '#ffd23f' : P.danger;
 const DANGER_RGB = () => Save.data.settings.colorblind ? '255,210,63' : '255,45,85';
 
@@ -5332,7 +5374,7 @@ function drawDarkness(c, vx0, vy0, t) {
   c.save(); c.setTransform(1, 0, 0, 1, 0, 0);
   c.restore();
   // draw lightmap in screen space: undo camera by drawing at view origin
-  c.drawImage(lightCv, vx0, vy0, W / Z, H / Z);
+  c.drawImage(lightCv, 0, 0, W * k, H * k, vx0, vy0, W / Z, H / Z);
 }
 
 function drawPlayer(c, a, t) {
@@ -5597,6 +5639,7 @@ const FONT_UI = '"Grenze", Georgia, "Times New Roman", serif';
 
 function txt(c, s, x, y, size, col, o) {
   o = o || {};
+  if (Screen.compact && size < 19) size = 19; // nothing smaller stays readable on a phone
   c.font = `${o.weight || 700} ${size}px ${o.font || FONT_UI}`;
   c.textAlign = o.align || 'center'; c.textBaseline = o.base || 'middle';
   if (o.outline !== false) { c.lineJoin = 'round'; c.lineWidth = o.lw || Math.max(4, size * 0.16); c.strokeStyle = o.stroke || OUT; c.strokeText(s, x, y); }
@@ -5627,10 +5670,12 @@ const UI = {
   button(c, id, x, y, w, h, label, o) {
     o = o || {};
     const idx = this.items.length;
-    this.items.push({ id, x, y, w, h, disabled: o.disabled });
+    const sc = Scroll.cur;
+    this.items.push({ id, x, y: sc ? y - sc.y : y, w, h, disabled: o.disabled, sc });
     const m = Input.mouse;
     const inside = m.x >= x && m.x <= x + w && m.y >= y && m.y <= y + h && (!o.clip || (m.y >= o.clip[0] && m.y <= o.clip[1]));
-    if (inside && (performance.now() / 1000 - m.lastMove < 0.05 || m.pressed) && this.focus !== idx) { this.focus = idx; Sound.play('uiHover'); }
+    const hover = performance.now() / 1000 - m.lastMove < 0.05 && !(Input.usingTouch() && (sc || o.clip)); // a finger in a list may be about to scroll
+    if (inside && (hover || m.pressed) && this.focus !== idx) { this.focus = idx; Sound.play('uiHover'); }
     const foc = this.focus === idx;
     const a = this.anim[id] || (this.anim[id] = { h: 0, p: 0 });
     a.h = lerp(a.h, foc ? 1 : 0, 0.25); a.p *= 0.8;
@@ -5681,7 +5726,11 @@ const UI = {
       for (let i = 0; i < n; i++) { const it = this.items[i], ix = it.x + it.w / 2, iy = it.y + it.h / 2; const along = -((ix - cx) * dir[0] + (iy - cy) * dir[1]); const perp = Math.abs((ix - cx) * dir[1] - (iy - cy) * dir[0]); if (perp < 60 && along > fs2) { fs2 = along; far = i; } }
       best = far >= 0 && far !== this.focus ? far : -1;
     }
-    if (best >= 0) { this.focus = best; Sound.play('uiHover'); }
+    if (best >= 0) {
+      this.focus = best; Sound.play('uiHover');
+      const it = this.items[best];
+      if (it.sc) { const b = it.sc.box; if (it.y < b.y + 12) it.sc.y += it.y - b.y - 12; else if (it.y + it.h > b.y + b.h - 12) it.sc.y += it.y + it.h - b.y - b.h + 12; it.sc.v = 0; }
+    }
   },
 };
 
@@ -5726,31 +5775,32 @@ function drawHUD(c, t) {
     if (id) { c.save(); c.translate(x + 20, y + 80); Icons[RELICS[id].icon](c, 30, t); c.restore(); txt(c, String(G.relics[id]), x + 34, y + 94, 16, P.lilac, { lw: 4 }); }
     x += 46;
   }
-  // right side: timer, chapter, kills, coins
+  // right side: timer, chapter, kills, coins (left of the pause button on touch screens)
+  const RX = W - Touch.hudPad(), small = Screen.compact;
   const C = chapterDef();
   const timeShown = G.mode === 'endless' ? G.total : G.time;
-  txt(c, fmtTime(timeShown), W - 40, 56, 50, P.bone, { align: 'right', font: FONT_TITLE });
-  txt(c, (G.mode === 'endless' ? 'Endless Night · ' : 'Chapter ' + C.num + ' · ') + C.name + (G.hard ? ' · HARD' : ''), W - 40, 96, 22, G.hard ? P.rose : P.fog, { align: 'right' });
+  txt(c, fmtTime(timeShown), RX - 40, 56, 50, P.bone, { align: 'right', font: FONT_TITLE });
+  txt(c, (G.mode === 'endless' ? 'Endless Night · ' : 'Chapter ' + C.num + ' · ') + C.name + (G.hard ? ' · HARD' : ''), RX - 40, 96, 22, G.hard ? P.rose : P.fog, { align: 'right' });
   // laid out right to left so long kill and coin counts never collide
   G.coinDisp = G.coinDisp === undefined ? G.coins : lerp(G.coinDisp, G.coins, 0.2);
   const coinStr = String(Math.round(G.coinDisp)), killStr = String(G.kills);
   c.font = `700 26px ${FONT_UI}`;
   const coinW = c.measureText(coinStr).width, killW = c.measureText(killStr).width;
-  c.save(); c.translate(W - 56, 132); Icons.coin(c, 26); c.restore();
-  txt(c, coinStr, W - 76, 133, 26, P.gold, { align: 'right' });
-  const killR = W - 76 - coinW - 36;
+  c.save(); c.translate(RX - 56, 132); Icons.coin(c, 26); c.restore();
+  txt(c, coinStr, RX - 76, 133, 26, P.gold, { align: 'right' });
+  const killR = RX - 76 - coinW - 36;
   txt(c, killStr, killR, 133, 26, P.bone, { align: 'right' });
   c.save(); c.translate(killR - killW - 22, 132); Icons.skull(c, 26); c.restore();
-  { const D = dreadShown(); txt(c, 'Dread ' + D + ((G.pressure || 0) > 0.5 ? ' ▲' : ''), W - 40, 168, 22, D > 40 ? P.rose : D > 20 ? P.flame : P.lilac, { align: 'right' }); }
+  { const D = dreadShown(); txt(c, 'Dread ' + D + ((G.pressure || 0) > 0.5 ? ' ▲' : ''), RX - 40, 168, 22, D > 40 ? P.rose : D > 20 ? P.flame : P.lilac, { align: 'right' }); }
   // boss countdown or boss bar
   if (G.mode !== 'endless' && !G.bossSpawned) {
     const left = C.bossAt - G.time;
-    if (left < 30) txt(c, 'Something stirs below... ' + Math.ceil(left), W / 2, 50, 28, P.rose, {});
+    if (left < 30) txt(c, 'Something stirs below... ' + Math.ceil(left), W / 2, small ? 120 : 50, 28, P.rose, {});
   }
-  if (G.mode === 'endless' && !G.bossSpawned) { const left = C.bossAt - G.time; if (left < 20) txt(c, 'A great horror approaches... ' + Math.ceil(left), W / 2, 50, 28, P.rose); }
+  if (G.mode === 'endless' && !G.bossSpawned) { const left = C.bossAt - G.time; if (left < 20) txt(c, 'A great horror approaches... ' + Math.ceil(left), W / 2, small ? 120 : 50, 28, P.rose); }
   const b = G.boss;
   if (b && !b.dead && b.state !== 'intro') {
-    const bw = 900, bx = W / 2 - bw / 2, by = H - 74;
+    const bw = small ? W - 2 * 340 : 900, bx = W / 2 - bw / 2, by = H - (small ? 50 : 74); // between the thumbs on a phone
     txt(c, b.def.name, W / 2, by - 22, 34, P.bone, { font: FONT_TITLE });
     panel(c, bx, by, bw, 30, { fill: '#1a1020', r: 10, inner: false });
     c.save(); rrect(c, bx + 4, by + 4, bw - 8, 22, 6); c.clip();
@@ -5760,7 +5810,7 @@ function drawHUD(c, t) {
     if (b.id !== 'queen') { c.fillStyle = OUT; c.fillRect(bx + bw * 0.5 - 2, by + 2, 4, 26); } else { c.fillStyle = OUT; c.fillRect(bx + bw * 0.65 - 2, by + 2, 4, 26); c.fillRect(bx + bw * 0.3 - 2, by + 2, 4, 26); }
   }
   // banners
-  let by2 = 230;
+  let by2 = small ? 190 : 230;
   for (const bn of (App.overlay ? [] : FX.banners)) {
     const k = bn.t / bn.life, a = k < 0.12 ? k / 0.12 : k > 0.8 ? (1 - k) / 0.2 : 1;
     c.globalAlpha = a;
@@ -5789,8 +5839,8 @@ function drawHUD(c, t) {
     if (G.total >= h.t) {
       h.shown = (h.shown || 0) + 1 / 60;
       const k = h.shown / 5.5, a = k < 0.1 ? k / 0.1 : k > 0.85 ? (1 - k) / 0.15 : 1;
-      c.globalAlpha = a; panel(c, W / 2 - 380, H - 290, 760, 100, { fill: 'rgba(30,20,38,0.92)', r: 18 });
-      txt(c, promptStr(h.text), W / 2, H - 255, 36, P.flame2); txt(c, promptStr(h.sub), W / 2, H - 215, 24, P.bone); c.globalAlpha = 1;
+      c.globalAlpha = a; const hy2 = small ? H - 200 : H - 290; panel(c, W / 2 - 380, hy2, 760, 100, { fill: 'rgba(30,20,38,0.92)', r: 18 });
+      txt(c, promptStr(h.text), W / 2, hy2 + 35, 36, P.flame2); txt(c, promptStr(h.sub), W / 2, hy2 + 75, 24, P.bone); c.globalAlpha = 1;
       if (k >= 1) { G.hints.shift(); if (!G.hints.length) { Save.data.seenTutorial = true; Save.write(); } }
     }
   }
@@ -5854,6 +5904,7 @@ function keyCap(c, label, x, y, s) {
 }
 // a centered row of prompts: items are { pad, key, label }; shows pad glyphs or key caps for the active device
 function promptBar(c, items, cx, y, s) {
+  if (Input.usingTouch()) return; // fingers need no button names
   s = s || 34;
   const pad = Input.usingPad(), list = items.filter(it => pad ? it.pad : it.key);
   if (!list.length) return;
@@ -5871,6 +5922,7 @@ function promptBar(c, items, cx, y, s) {
 }
 // device-aware words for tutorial text: {move} {dash} {aim}
 function promptStr(s) {
+  if (Input.usingTouch()) return s.replace('{move}', 'Drag on the left side').replace('{dash}', 'Tap the right side').replace('{aim}', 'They seek the nearest foe on their own. Just move and dodge');
   const pad = Input.usingPad(), bk = n => (Input.binds[n][0] || '').replace('Key', '').replace('Space', 'SPACE');
   return s.replace('{move}', pad ? 'Left stick' : 'WASD').replace('{dash}', pad ? 'A or RB' : bk('dash'))
     .replace('{aim}', pad ? 'Tilt the right stick to aim, or let them seek the nearest foe' : 'Move the mouse to aim, or let them seek the nearest foe');
@@ -5921,14 +5973,14 @@ const TextModal = {
     this.close();
     const css = (e, s) => { e.style.cssText = s; return e; };
     const back = css(document.createElement('div'), 'position:fixed;inset:0;background:rgba(6,3,9,0.78);display:flex;align-items:center;justify-content:center;z-index:50;font-family:' + FONT_UI.replace(/"/g, "'"));
-    const box = css(document.createElement('div'), 'background:#241a2e;border:3px solid #0b0710;border-radius:18px;box-shadow:0 10px 0 rgba(0,0,0,0.45),inset 0 0 0 2px rgba(255,190,110,0.25);padding:26px 30px;width:min(560px,90vw);color:#efe4cf;font-weight:700');
-    const h = css(document.createElement('div'), "font-family:'Pirata One',Georgia,serif;font-size:40px;font-weight:400;margin-bottom:8px;color:#efe4cf");
+    const box = css(document.createElement('div'), 'background:#241a2e;border:3px solid #0b0710;border-radius:18px;box-shadow:0 10px 0 rgba(0,0,0,0.45),inset 0 0 0 2px rgba(255,190,110,0.25);padding:min(26px,3vh) 30px;width:min(560px,90vw);box-sizing:border-box;max-height:96vh;max-height:96dvh;overflow:auto;color:#efe4cf;font-weight:700');
+    const h = css(document.createElement('div'), "font-family:'Pirata One',Georgia,serif;font-size:min(40px,10vh);font-weight:400;margin-bottom:min(8px,1vh);color:#efe4cf");
     h.textContent = o.title; box.appendChild(h);
     if (o.text) { const p = css(document.createElement('div'), 'font-size:19px;color:#b8a9c4;margin-bottom:14px;line-height:1.3'); p.textContent = o.text; box.appendChild(p); }
     const inputs = {};
     for (const f of o.fields || []) {
       if (f.label) { const l = css(document.createElement('div'), 'font-size:18px;margin:10px 0 6px'); l.textContent = f.label; box.appendChild(l); }
-      const inp = css(document.createElement(f.multiline ? 'textarea' : 'input'), 'width:100%;box-sizing:border-box;background:#120a16;color:#ffe9c4;border:2px solid #4a2a3e;border-radius:10px;padding:10px 12px;font-family:' + (f.multiline ? 'monospace' : 'inherit') + ';font-size:' + (f.multiline ? 15 : 20) + 'px;font-weight:600;outline:none;' + (f.multiline ? 'height:130px;resize:none;word-break:break-all' : ''));
+      const inp = css(document.createElement(f.multiline ? 'textarea' : 'input'), 'width:100%;box-sizing:border-box;background:#120a16;color:#ffe9c4;border:2px solid #4a2a3e;border-radius:10px;padding:10px 12px;font-family:' + (f.multiline ? 'monospace' : 'inherit') + ';font-size:' + (f.multiline ? 16 : 20) + 'px;font-weight:600;outline:none;' + (f.multiline ? 'height:min(130px,26vh);resize:none;word-break:break-all' : ''));
       inp.value = f.value || ''; if (f.readonly) inp.readOnly = true; if (f.max) inp.maxLength = f.max; if (f.placeholder) inp.placeholder = f.placeholder;
       inp.spellcheck = false; inp.autocomplete = 'off';
       inp.addEventListener('focus', () => { inp.style.borderColor = '#ffaa50'; if (f.readonly) inp.select(); });
@@ -5942,7 +5994,7 @@ const TextModal = {
       lab.appendChild(check); lab.appendChild(document.createTextNode(o.check.label)); box.appendChild(lab);
     }
     const err = css(document.createElement('div'), 'font-size:18px;color:#ff7a8a;min-height:24px;margin-top:10px'); box.appendChild(err);
-    const row = css(document.createElement('div'), 'display:flex;gap:12px;justify-content:flex-end;flex-wrap:wrap;margin-top:6px');
+    const row = css(document.createElement('div'), 'display:flex;gap:12px;justify-content:flex-end;flex-wrap:wrap;margin-top:6px;position:sticky;bottom:0;background:#241a2e;padding:6px 0');
     const values = () => { const v = {}; for (const k in inputs) v[k] = inputs[k].value; if (check) v.check = check.checked; return v; };
     const run = b => { const r = b.fn ? b.fn(values(), { error: m => { err.textContent = m; } }) : true; if (r === true) this.close(); else if (typeof r === 'string') err.textContent = r; };
     let primary = null;
@@ -5977,6 +6029,169 @@ function copyTextOld(s) {
   const t = document.createElement('textarea'); t.value = s; t.style.cssText = 'position:fixed;left:-9999px'; document.body.appendChild(t); t.select();
   let ok = false; try { ok = document.execCommand('copy'); } catch (e) { } t.remove(); return ok;
 }
+/* ---- touch.js ---- */
+
+/* =========================================================================
+   TOUCH — phones and tablets: floating thumbstick, dash and pause buttons,
+   taps and drags for menus, scroll areas, fullscreen and the turn-your-phone
+   hint. Screen.compact (engine.js) switches the menus to their phone layout.
+   ========================================================================= */
+const Touch = {
+  pts: new Map(), stick: null, dashP: false, pauseP: false, dashFx: 0,
+  drag: { on: false, x0: 0, y0: 0, dy: 0 },
+  init(canvas) {
+    const each = fn => e => { e.preventDefault(); for (const t of e.changedTouches) fn(t); };
+    canvas.addEventListener('touchstart', each(t => this.start(t)), { passive: false });
+    canvas.addEventListener('touchmove', each(t => this.moveTo(t)), { passive: false });
+    canvas.addEventListener('touchend', each(t => this.end(t, false)), { passive: false });
+    canvas.addEventListener('touchcancel', each(t => this.end(t, true)), { passive: false });
+  },
+  playing() { return App.state === 'play' && !App.overlay && !App.next && !!G && !G.dead && !G.won; },
+  // on-screen controls are drawn while touch is the device in use
+  visible() { return Input.lastDevice === 'touch'; },
+  // sizes are set in finger-sized CSS pixels, then converted to game units
+  u() { return 1 / Screen.scale; },
+  radius() { return 56 * this.u(); },
+  dashPos() { const u = this.u(); return { x: W - 88 * u, y: H - 84 * u, r: 44 * u }; },
+  pauseRect() { const s = Math.max(76, 44 * this.u()); return { x: W - 20 - s, y: 32, s }; },
+  // room the pause button takes from the right side of the HUD
+  hudPad() { return this.visible() ? this.pauseRect().s + 16 : 0; },
+  start(t) {
+    Screen.sawTouch();
+    Input.lastDevice = 'touch'; Input.anyPressed = true;
+    const [x, y] = Screen.toLogical(t.clientX, t.clientY);
+    const p = { role: 'ui', x, y, cx: t.clientX, cy: t.clientY, moved: false };
+    this.pts.set(t.identifier, p);
+    if (this.playing()) {
+      const r = this.pauseRect(), m = 14;
+      if (x > r.x - m && y < r.y + r.s + m) { p.role = 'none'; this.pauseP = true; }
+      else if (x < W / 2) this.grab(p);
+      else { p.role = 'dash'; this.dashP = true; this.dashFx = 1; }
+      return;
+    }
+    Input.mouse.x = x; Input.mouse.y = y; Input.mouse.down = true; Input.mouse.lastMove = performance.now() / 1000;
+    this.drag.on = true; this.drag.x0 = x; this.drag.y0 = y; this.drag.dy = 0;
+  },
+  grab(p) {
+    if (this.stick) { p.role = 'none'; return; }
+    p.role = 'stick'; p.bx = p.x; p.by = p.y; this.stick = p;
+  },
+  moveTo(t) {
+    const p = this.pts.get(t.identifier); if (!p) return;
+    const [x, y] = Screen.toLogical(t.clientX, t.clientY), dy = y - p.y;
+    p.x = x; p.y = y;
+    // a thumb already resting on the screen when the fight begins takes the stick
+    if (p.role === 'ui' && this.playing() && x < W / 2) { this.drag.on = false; Input.mouse.down = false; this.grab(p); }
+    if (p.role === 'stick') {
+      const dx = x - p.bx, dy2 = y - p.by, d = Math.hypot(dx, dy2), R = this.radius();
+      if (d > R) { p.bx = x - dx / d * R; p.by = y - dy2 / d * R; } // the base trails a far thumb, so turning back is instant
+    } else if (p.role === 'ui') {
+      if (Math.hypot(t.clientX - p.cx, t.clientY - p.cy) > 12) p.moved = true;
+      if (p.moved) this.drag.dy += dy;
+      Input.mouse.x = x; Input.mouse.y = y;
+    }
+  },
+  end(t, cancelled) {
+    const p = this.pts.get(t.identifier); if (!p) return;
+    this.pts.delete(t.identifier);
+    if (p === this.stick) this.stick = null;
+    if (p.role !== 'ui') return;
+    Input.mouse.down = false; this.drag.on = false;
+    if (cancelled) return;
+    Input.mouse.released = true;
+    if (!p.moved) { Input.mouse.x = p.x; Input.mouse.y = p.y; Input.mouse.pressed = true; }
+    if (App.state === 'boot') this.goFullscreen();
+  },
+  clear() { this.pts.clear(); this.stick = null; this.drag.on = false; this.drag.dy = 0; },
+  endFrame() { this.dashP = false; this.pauseP = false; this.drag.dy = 0; },
+  move() {
+    const p = this.stick; if (!p) return [0, 0];
+    const dx = p.x - p.bx, dy = p.y - p.by, d = Math.hypot(dx, dy), k = d / this.radius();
+    if (k < 0.14) return [0, 0];
+    const s = Math.min(1, (k - 0.14) / 0.5) / d;
+    return [dx * s, dy * s];
+  },
+  // Android hides its bars and holds landscape; iPhones without this API just skip it
+  goFullscreen() {
+    if (!Screen.compact || !document.fullscreenEnabled || document.fullscreenElement) return;
+    try {
+      const r = document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+      if (r && r.then) r.then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape')).catch(() => { });
+    } catch (e) { }
+  },
+  draw(c, t) {
+    if (!this.visible() || !this.playing()) return;
+    const u = this.u(), R = this.radius(), s = this.stick;
+    c.save(); c.lineJoin = 'round'; c.lineCap = 'round';
+    // thumbstick: a faint resting spot until a thumb lands anywhere on the left half
+    const bx = s ? s.bx : 100 * u, by = s ? s.by : H - 92 * u, kx = s ? s.x : bx, ky = s ? s.y : by;
+    c.globalAlpha = s ? 0.5 : 0.28;
+    circ(c, bx, by, R); c.fillStyle = 'rgba(20,12,26,0.6)'; c.fill(); c.lineWidth = 3 * u; c.strokeStyle = P.bone; c.stroke();
+    c.globalAlpha = s ? 0.85 : 0.4;
+    circ(c, kx, ky, 24 * u); c.fillStyle = s ? P.flame : P.bone; c.fill(); c.lineWidth = 3 * u; c.strokeStyle = OUT; c.stroke();
+    // dash: the ring refills with the cooldown
+    const d = this.dashPos(), k = clamp(1 - G.player.dashCd / 1.25, 0, 1), ready = k >= 1;
+    this.dashFx *= 0.85;
+    const r = d.r * (1 - this.dashFx * 0.1);
+    c.globalAlpha = ready ? 0.8 : 0.5;
+    circ(c, d.x, d.y, r); c.fillStyle = 'rgba(46,28,42,0.75)'; c.fill(); c.lineWidth = 4 * u; c.strokeStyle = 'rgba(239,228,207,0.25)'; c.stroke();
+    c.beginPath(); c.arc(d.x, d.y, r, -Math.PI / 2, -Math.PI / 2 + TAU * k); c.strokeStyle = P.flame; c.stroke();
+    c.strokeStyle = ready ? P.flame2 : P.fog; c.lineWidth = 4.5 * u;
+    for (const ox of [-9, 3]) { c.beginPath(); c.moveTo(d.x + ox * u, d.y - 17 * u); c.lineTo(d.x + (ox + 9) * u, d.y - 7 * u); c.lineTo(d.x + ox * u, d.y + 3 * u); c.stroke(); }
+    txt(c, 'Dash', d.x, d.y + 20 * u, 15 * u, ready ? P.bone : P.fog, { lw: 3 * u });
+    // pause
+    const q = this.pauseRect();
+    c.globalAlpha = 0.85;
+    panel(c, q.x, q.y, q.s, q.s, { fill: '#2e2238', r: 16, shadow: false });
+    c.fillStyle = P.bone; c.fillRect(q.x + q.s * 0.32, q.y + q.s * 0.28, q.s * 0.12, q.s * 0.44); c.fillRect(q.x + q.s * 0.56, q.y + q.s * 0.28, q.s * 0.12, q.s * 0.44);
+    c.restore();
+  },
+};
+
+/* ---- upright "turn your phone" hint, shown while the game is drawn sideways ---- */
+const TurnHint = {
+  el: null, t: 0,
+  update(dt) {
+    this.t = Screen.rot ? this.t + dt : 0;
+    const show = Screen.rot && !TextModal.isOpen() && (App.state === 'boot' || this.t < 4);
+    if (show && !this.el) {
+      const e = this.el = document.createElement('div');
+      e.style.cssText = 'position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:40;pointer-events:none;white-space:nowrap;background:#2e1f2a;color:#ffe4a8;border:2px solid #ffaa50;border-radius:14px;padding:10px 18px;font:700 19px ' + FONT_UI.replace(/"/g, "'");
+      e.textContent = '↺ Turn your phone sideways'; document.body.appendChild(e);
+    } else if (!show && this.el) { this.el.remove(); this.el = null; }
+  },
+};
+
+/* ---- vertical scroll area for menus: drag, wheel, or follow controller focus.
+   Content is laid out in normal screen coordinates; end() takes its bottom edge. ---- */
+const Scroll = {
+  st: {}, cur: null,
+  reset(id) { if (id) delete this.st[id]; else this.st = {}; },
+  begin(c, id, x, y, w, h) {
+    const s = this.st[id] || (this.st[id] = { y: 0, v: 0, max: 0, held: false }), m = Input.mouse, d = Touch.drag;
+    s.box = { x, y, w, h };
+    const inBox = (px, py) => px >= x && px <= x + w && py >= y && py <= y + h;
+    if (d.on && inBox(d.x0, d.y0)) { s.y -= d.dy; s.v = lerp(s.v, -d.dy, 0.5); }
+    else { s.y += s.v; s.v *= 0.93; if (Math.abs(s.v) < 0.2) s.v = 0; }
+    if (m.wheel && inBox(m.x, m.y)) s.y += m.wheel * 90;
+    s.y = clamp(s.y, 0, s.max);
+    this.cur = s; s.my = m.y;
+    m.y = inBox(m.x, m.y) ? m.y + s.y : -1e6;
+    c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip(); c.translate(0, -s.y);
+    return s;
+  },
+  end(c, bottom) {
+    const s = this.cur, b = s.box; this.cur = null;
+    c.restore(); Input.mouse.y = s.my;
+    s.max = Math.max(0, bottom - (b.y + b.h));
+    if (s.max > 0) {
+      const bh = b.h * b.h / (b.h + s.max), by = b.y + (b.h - bh) * (s.y / s.max);
+      rrect(c, b.x + b.w - 8, by, 6, bh, 3); c.fillStyle = 'rgba(255,190,110,0.5)'; c.fill();
+    }
+  },
+  // is a content rectangle on screen right now?
+  sees(y, h) { const s = this.cur; return !s || (y + h > s.box.y + s.y && y < s.box.y + s.box.h + s.y); },
+};
 /* ---- screens.js ---- */
 
 /* =========================================================================
@@ -5985,7 +6200,13 @@ function copyTextOld(s) {
    ========================================================================= */
 const App = { state: 'boot', t: 0, st: 0, fade: 1, fadeDir: -1, next: null, overlay: null, ov: {}, confirm: null, sel: {} };
 function go(state, fn) { if (App.next) return; App.next = { state, fn }; App.fadeDir = 1; }
-function setStateNow(state) { App.state = state; App.st = 0; UI.reset(); }
+function setStateNow(state) {
+  // scrolled lists start at the top, except when coming back from a lore page to the bestiary
+  if (!(App.state === 'lore' && state === 'bestiary') && state !== 'lore') Scroll.reset();
+  App.state = state; App.st = 0; UI.reset();
+}
+// Phones use Screen.compact: a 720-tall screen, so each menu below picks its own positions for it
+const backBox = () => Screen.compact ? [16, 12, 180, 72] : [60, H - 110, 220, 64];
 
 /* --------------------------- backgrounds --------------------------- */
 const TitleBG = { embers: [], init() { for (let i = 0; i < 70; i++) this.embers.push({ x: Math.random() * W, y: Math.random() * H, s: Math.random() * 2 + 1, v: Math.random() * 30 + 15, ph: Math.random() * 10 }); } };
@@ -6059,18 +6280,20 @@ function drawCharPortrait(c, id, x, y, s, t, locked, walk) {
 /* ------------------------------ TITLE ------------------------------ */
 function screenTitle(c, t) {
   drawMenuBG(c, t, 0);
-  drawLogo(c, W / 2, 330, 190, t);
-  txt(c, 'a small flame against the endless dark', W / 2, 452, 30, P.fog);
-  drawCharPortrait(c, 'wick', W / 2, 575, 2.1, t);
+  const K = Screen.compact, lx = K && App.state !== 'boot' ? (W - 520) / 2 + 10 : W / 2; // phones: logo on the left, buttons on the right
+  drawLogo(c, lx, K ? 270 : 330, K ? 150 : 190, t);
+  txt(c, 'a small flame against the endless dark', lx, K ? 366 : 452, 30, P.fog);
+  drawCharPortrait(c, 'wick', lx, K ? 490 : 575, 2.1, t);
   if (App.state === 'boot') {
     const a = 0.6 + Math.sin(t * 3) * 0.4; c.globalAlpha = a;
-    txt(c, Input.gp.connected ? 'Press any button to begin' : 'Press any key or click to begin', W / 2, 800, 36, P.bone); c.globalAlpha = 1;
+    txt(c, Input.usingTouch() ? 'Tap to begin' : Input.gp.connected ? 'Press any button to begin' : 'Press any key or click to begin', W / 2, K ? 620 : 800, 36, P.bone); c.globalAlpha = 1;
     if (Input.anyPressed || Input.mouse.pressed) { Sound.start(); Music.set('menu'); Sound.play('uiClick'); setStateNow('title'); }
     return;
   }
-  const bx = W / 2 - 210, bw = 420, bh = 64; let y = 650;
+  const bx = K ? W - 520 : W / 2 - 210, bw = K ? 470 : 420, bh = K ? 84 : 64, gy = bh + (K ? 16 : 12), tw = (bw - 24) / 3, tx = i => bx + i * (tw + 12);
+  let y = K ? (RunSave.has() ? 102 : 162) : 650;
   if (RunSave.has()) {
-    y = 628;
+    if (!K) y = 628;
     const desc = RunSave.describe();
     if (UI.button(c, 'continue', bx, y, bw, 84, '', { hot: '#5a2a36', draw: (c, w, h, foc) => {
       panel(c, -w / 2, -h / 2, w, h, { fill: foc ? '#5a2a36' : '#3a2234', r: 16, stroke: OUT, innerCol: 'rgba(255,190,110,0.4)' });
@@ -6078,16 +6301,16 @@ function screenTitle(c, t) {
       txt(c, 'Continue', 0, -12, 38, foc ? '#fff1d6' : P.bone);
       txt(c, desc, 0, 24, 19, P.flame2, { lw: 4 });
     } })) RunSave.resume();
-    y += 96;
-    if (UI.button(c, 'play', bx, y, bw, bh, 'New Run', { size: 36 })) go('select'); y += 76;
-  } else { if (UI.button(c, 'play', bx, y, bw, bh, 'Play', { size: 40, hot: '#5a2a36' })) go('select'); y += 76; }
-  if (UI.button(c, 'shrine', bx, y, bw, bh, 'Wax Shrine', { sub: '' })) go('shrine'); y += 76;
-  if (UI.button(c, 'grim', bx, y, 132, bh, 'Grimoire', { size: 27 })) go('grimoire');
-  if (UI.button(c, 'best', bx + 144, y, 132, bh, 'Bestiary', { size: 27 })) go('bestiary');
-  if (UI.button(c, 'lore', bx + 288, y, 132, bh, 'Lore', { size: 30 })) openLore(null, 'title'); y += 76;
-  if (UI.button(c, 'set', bx, y, 132, bh, 'Settings', { size: 27 })) { App.settingsBack = 'title'; go('settings'); }
-  if (UI.button(c, 'acct', bx + 144, y, 132, bh, 'Accounts', { size: 27 })) go('accounts');
-  if (UI.button(c, 'cred', bx + 288, y, 132, bh, 'Credits', { size: 27 })) go('credits');
+    y += K ? 100 : 96;
+    if (UI.button(c, 'play', bx, y, bw, bh, 'New Run', { size: 36 })) go('select'); y += gy;
+  } else { if (UI.button(c, 'play', bx, y, bw, bh, 'Play', { size: 40, hot: '#5a2a36' })) go('select'); y += gy; }
+  if (UI.button(c, 'shrine', bx, y, bw, bh, 'Wax Shrine', { sub: '' })) go('shrine'); y += gy;
+  if (UI.button(c, 'grim', tx(0), y, tw, bh, 'Grimoire', { size: 27 })) go('grimoire');
+  if (UI.button(c, 'best', tx(1), y, tw, bh, 'Bestiary', { size: 27 })) go('bestiary');
+  if (UI.button(c, 'lore', tx(2), y, tw, bh, 'Lore', { size: 30 })) openLore(null, 'title'); y += gy;
+  if (UI.button(c, 'set', tx(0), y, tw, bh, 'Settings', { size: 27 })) { App.settingsBack = 'title'; go('settings'); }
+  if (UI.button(c, 'acct', tx(1), y, tw, bh, 'Accounts', { size: 27 })) go('accounts');
+  if (UI.button(c, 'cred', tx(2), y, tw, bh, 'Credits', { size: 27 })) go('credits');
   txt(c, 'Account: ' + Profiles.current().name, 40, 44, 24, P.fog, { align: 'left', lw: 4 });
   c.save(); c.translate(70, H - 44); Icons.coin(c, 30); c.restore();
   txt(c, String(Save.data.coins), 94, H - 43, 30, P.gold, { align: 'left' });
@@ -6098,13 +6321,14 @@ function screenTitle(c, t) {
 /* ------------------------------ SELECT ------------------------------ */
 function charUnlocked(id) { const u = CHARACTERS[id].unlock; return !u || Save.data.unlocks[u]; }
 function screenSelect(c, t) {
+  const K = Screen.compact;
   drawMenuBG(c, t, 0.45);
-  txt(c, 'Choose your light', W / 2, 90, 76, P.bone, { font: FONT_TITLE, lw: 10 });
+  txt(c, 'Choose your light', W / 2, K ? 48 : 90, K ? 58 : 76, P.bone, { font: FONT_TITLE, lw: 10 });
   const sel = App.sel;
   if (!sel.char) sel.char = charUnlocked(Save.data.lastChar) ? Save.data.lastChar : 'wick';
   if (!sel.mode) sel.mode = 'campaign';
   if (sel.hard === undefined) sel.hard = Save.data.hardSelected && Save.data.unlocks.hard;
-  const cw = 300, ch = 430, gap = 26, x0 = W / 2 - (4 * cw + 3 * gap) / 2, y0 = 150;
+  const gap = K ? 16 : 26, cw = K ? Math.min(300, (W - 60 - 3 * gap) / 4) : 300, ch = 430, x0 = W / 2 - (4 * cw + 3 * gap) / 2, y0 = K ? 98 : 150;
   CHAR_ORDER.forEach((id, i) => {
     const d = CHARACTERS[id], un = charUnlocked(id), x = x0 + i * (cw + gap), chosen = sel.char === id;
     if (UI.button(c, 'ch_' + id, x, y0, cw, ch, '', {
@@ -6112,7 +6336,8 @@ function screenSelect(c, t) {
       draw: (c, w, h, foc) => {
         panel(c, -w / 2, -h / 2, w, h, { fill: chosen ? '#3a2234' : '#241a2e', r: 20, innerCol: chosen ? 'rgba(255,170,80,0.6)' : undefined });
         if (foc || chosen) { rrect(c, -w / 2 - 6, -h / 2 - 6, w + 12, h + 12, 24); c.strokeStyle = chosen ? P.flame : 'rgba(255,200,140,0.5)'; c.lineWidth = 4; c.stroke(); }
-        drawCharPortrait(c, id, 0, -70, foc || chosen ? 3.1 : 2.9, t, !un, foc);
+        if (K) c.translate(0, -24); // room for the perk text on phones
+        drawCharPortrait(c, id, 0, K ? -58 : -70, (foc || chosen ? 3.1 : 2.9) * (K ? 0.88 : 1), t, !un, foc);
         txt(c, un ? d.name : '???', 0, 50, 44, un ? P.bone : '#5d5066', { font: FONT_TITLE });
         if (un) {
           txt(c, d.title, 0, 86, 22, P.fog);
@@ -6128,7 +6353,7 @@ function screenSelect(c, t) {
     })) { sel.char = id; }
   });
   // modes
-  const my = 620, mw = 400, mh = 110;
+  const my = K ? 542 : 620, mw = K ? Math.min(400, (W - 100) / 3) : 400, mh = K ? 84 : 110, mg = K ? mw + 20 : 430, mx = i => W / 2 - mw / 2 + (i - 1) * mg, ms = K ? 20 : 26;
   const endlessOk = Save.data.unlocks.endless, hardOk = Save.data.unlocks.hard;
   const modeBtn = (id, x, label, sub, ok, lockText) => UI.button(c, 'm_' + id, x, my, mw, mh, '', {
     disabled: !ok,
@@ -6136,29 +6361,29 @@ function screenSelect(c, t) {
       const on = sel.mode === id;
       panel(c, -w / 2, -h / 2, w, h, { fill: on ? '#3a2234' : '#241a2e', r: 18, innerCol: on ? 'rgba(255,170,80,0.6)' : undefined });
       if (foc || on) { rrect(c, -w / 2 - 5, -h / 2 - 5, w + 10, h + 10, 22); c.strokeStyle = on ? P.flame : 'rgba(255,200,140,0.5)'; c.lineWidth = 4; c.stroke(); }
-      txt(c, label, 0, -16, 40, ok ? P.bone : '#5d5066', { font: FONT_TITLE });
-      txt(c, ok ? sub : lockText, 0, 26, 20, ok ? P.fog : '#6d6077', { lw: 4 });
+      txt(c, label, 0, -16, K ? 34 : 40, ok ? P.bone : '#5d5066', { font: FONT_TITLE });
+      txt(c, ok ? sub : lockText, 0, ms, 20, ok ? P.fog : '#6d6077', { lw: 4 });
       if (!ok) { c.save(); c.translate(w / 2 - 30, -h / 2 + 30); Icons.lock(c, 28); c.restore(); }
     },
   });
-  if (modeBtn('campaign', W / 2 - 630, 'The Descent', '5 chapters · about one hour', true)) sel.mode = 'campaign';
-  if (modeBtn('endless', W / 2 - 200, 'Endless Night', 'No end. How long can you burn?', endlessOk, 'Clear Chapter I to unlock')) sel.mode = 'endless';
-  if (UI.button(c, 'm_hard', W / 2 + 230, my, mw, mh, '', {
+  if (modeBtn('campaign', mx(0), 'The Descent', '8 chapters · about two hours', true)) sel.mode = 'campaign';
+  if (modeBtn('endless', mx(1), 'Endless Night', 'No end. How long can you burn?', endlessOk, 'Clear Chapter I to unlock')) sel.mode = 'endless';
+  if (UI.button(c, 'm_hard', mx(2), my, mw, mh, '', {
     disabled: !hardOk,
     draw: (c, w, h, foc) => {
       panel(c, -w / 2, -h / 2, w, h, { fill: sel.hard ? '#4a1424' : '#241a2e', r: 18, innerCol: sel.hard ? 'rgba(255,60,90,0.6)' : undefined });
       if (foc || sel.hard) { rrect(c, -w / 2 - 5, -h / 2 - 5, w + 10, h + 10, 22); c.strokeStyle = sel.hard ? P.danger : 'rgba(255,200,140,0.5)'; c.lineWidth = 4; c.stroke(); }
-      txt(c, 'Hard Mode: ' + (sel.hard ? 'ON' : 'OFF'), 0, -16, 36, hardOk ? (sel.hard ? P.rose : P.bone) : '#5d5066', { font: FONT_TITLE });
-      txt(c, hardOk ? 'Tougher, faster dead · +50% coins' : 'Clear Chapter III to unlock', 0, 26, 20, hardOk ? P.fog : '#6d6077', { lw: 4 });
+      txt(c, 'Hard Mode: ' + (sel.hard ? 'ON' : 'OFF'), 0, -16, K ? 32 : 36, hardOk ? (sel.hard ? P.rose : P.bone) : '#5d5066', { font: FONT_TITLE });
+      txt(c, hardOk ? 'Tougher, faster dead · +50% coins' : 'Clear Chapter III to unlock', 0, ms, 20, hardOk ? P.fog : '#6d6077', { lw: 4 });
       if (!hardOk) { c.save(); c.translate(w / 2 - 30, -h / 2 + 30); Icons.lock(c, 28); c.restore(); }
     },
   })) { sel.hard = !sel.hard; Save.data.hardSelected = sel.hard; Save.write(); }
   if (Save.data.unlocks.crown) {
-    if (UI.button(c, 'crown', W / 2 - 630, 760, 300, 54, 'Crown: ' + (Save.data.wearCrown ? 'Worn' : 'Off'), { size: 26 })) { Save.data.wearCrown = !Save.data.wearCrown; Save.write(); }
+    if (UI.button(c, 'crown', K ? mx(0) : W / 2 - 630, K ? 636 : 760, 300, K ? 72 : 54, 'Crown: ' + (Save.data.wearCrown ? 'Worn' : 'Off'), { size: 26 })) { Save.data.wearCrown = !Save.data.wearCrown; Save.write(); }
   }
-  if (UI.button(c, 'back', 60, H - 110, 220, 64, 'Back', { back: true }) || (Input.backP() && UI.lockT <= 0)) { if (!UI.activated) Sound.play('uiBack'); go('title'); }
-  if (RunSave.has()) txt(c, 'This replaces your saved run (' + RunSave.describe() + ')', W / 2, 975, 22, P.rose, { lw: 4 });
-  if (UI.button(c, 'begin', W / 2 - 200, 860, 400, 90, 'Light the Wick', { size: 42, hot: '#6a2a2a', glow: P.flame2 })) {
+  if (UI.button(c, 'back', ...backBox(), 'Back', { back: true }) || (Input.backP() && UI.lockT <= 0)) { if (!UI.activated) Sound.play('uiBack'); go('title'); }
+  if (RunSave.has()) txt(c, 'This replaces your saved run (' + RunSave.describe() + ')', W / 2 + (K ? 220 : 0), K ? 672 : 975, 22, P.rose, { lw: 4, align: K ? 'left' : 'center' });
+  if (UI.button(c, 'begin', W / 2 - 200, K ? 634 : 860, 400, K ? 76 : 90, 'Light the Wick', { size: 42, hot: '#6a2a2a', glow: P.flame2 })) {
     Save.data.lastChar = sel.char; Save.write();
     startRun(sel.mode, sel.char, sel.hard && hardOk);
   }
@@ -6173,43 +6398,45 @@ function startRun(mode, ch, hard) {
 function screenStory(c, t) {
   c.fillStyle = '#07040a'; c.fillRect(0, 0, W, H);
   const lines = STORY.prologue, st = App.st;
-  drawCharPortrait(c, 'wick', W / 2, 260, 2.2, t);
-  lines.forEach((l, i) => { const a = clamp((st - 0.6 - i * 1.0) / 0.8, 0, 1); c.globalAlpha = a; txt(c, l, W / 2, 450 + i * 58 + (1 - a) * 10, 34, i === lines.length - 1 ? P.flame2 : P.bone, { lw: 6 }); });
+  const K = Screen.compact, y0 = K ? 266 : 450, dy = K ? Math.min(54, 370 / lines.length) : 58;
+  drawCharPortrait(c, 'wick', W / 2, K ? 160 : 260, 2.2, t);
+  lines.forEach((l, i) => { const a = clamp((st - 0.6 - i * 1.0) / 0.8, 0, 1); c.globalAlpha = a; txt(c, l, W / 2, y0 + i * dy + (1 - a) * 10, 34, i === lines.length - 1 ? P.flame2 : P.bone, { lw: 6 }); });
   c.globalAlpha = 1;
-  if (st > 2) { c.globalAlpha = 0.5 + Math.sin(t * 3) * 0.3; txt(c, 'Press to continue', W / 2, H - 70, 26, P.fog); c.globalAlpha = 1; }
+  if (st > 2) { c.globalAlpha = 0.5 + Math.sin(t * 3) * 0.3; txt(c, pressWord() + ' to continue', W / 2, H - (K ? 40 : 70), 26, P.fog); c.globalAlpha = 1; }
   if (st > 1 && (Input.confirmP() || Input.mouse.pressed || Input.backP())) { Sound.play('uiClick'); go('chapter'); }
 }
+const pressWord = () => Input.usingTouch() ? 'Tap' : 'Press';
 function screenChapter(c, t) {
   c.fillStyle = '#07040a'; c.fillRect(0, 0, W, H);
-  const C = chapterDef(), st = App.st;
+  const C = chapterDef(), st = App.st, up = Screen.compact ? 180 : 0;
   const a1 = clamp(st / 0.6, 0, 1);
   c.globalAlpha = a1;
-  txt(c, G.mode === 'endless' ? 'Endless Night' : 'Chapter ' + C.num, W / 2, 330, 40, P.rose, { lw: 6 });
+  txt(c, G.mode === 'endless' ? 'Endless Night' : 'Chapter ' + C.num, W / 2, 330 - up, 40, P.rose, { lw: 6 });
   const s = 1 + (1 - Ease.outCubic(a1)) * 0.15;
-  c.save(); c.translate(W / 2, 450); c.scale(s, s); txt(c, C.name, 0, 0, 120, P.bone, { font: FONT_TITLE, lw: 12 }); c.restore();
+  c.save(); c.translate(W / 2, 450 - up); c.scale(s, s); txt(c, C.name, 0, 0, 120, P.bone, { font: FONT_TITLE, lw: 12 }); c.restore();
   c.globalAlpha = 1;
-  C.lines.forEach((l, i) => { const a = clamp((st - 1 - i * 0.9) / 0.7, 0, 1); c.globalAlpha = a; txt(c, l, W / 2, 580 + i * 54, 34, P.fog, { lw: 5 }); });
+  C.lines.forEach((l, i) => { const a = clamp((st - 1 - i * 0.9) / 0.7, 0, 1); c.globalAlpha = a; txt(c, l, W / 2, 580 - up + i * 54, 34, P.fog, { lw: 5 }); });
   c.globalAlpha = 1;
-  if (G.hard) txt(c, 'HARD MODE', W / 2, 760, 30, P.danger);
+  if (G.hard) txt(c, 'HARD MODE', W / 2, 760 - up, 30, P.danger);
   if (App.st === 0) Sound.play('wave');
-  if (st > 1.2) { c.globalAlpha = 0.5 + Math.sin(t * 3) * 0.3; txt(c, 'Press to begin', W / 2, H - 70, 26, P.fog); c.globalAlpha = 1; }
+  if (st > 1.2) { c.globalAlpha = 0.5 + Math.sin(t * 3) * 0.3; txt(c, pressWord() + ' to begin', W / 2, H - 70, 26, P.fog); c.globalAlpha = 1; }
   if ((st > 1.0 && (Input.confirmP() || Input.mouse.pressed)) || st > 7) go('play', () => { Music.set('play'); });
 }
 
 // a page of Mattock's journal, found at each chapter's exit
 function screenMemory(c, t) {
   drawMenuBG(c, t, 0.75);
-  const C = CHAPTERS[G.chapter], st = App.st, L = C.memory || [];
+  const C = CHAPTERS[G.chapter], st = App.st, L = C.memory || [], up = Screen.compact ? 150 : 0;
   const a0 = Ease.outCubic(clamp(st / 0.8, 0, 1));
-  c.save(); c.translate(W / 2, 520 + (1 - a0) * 30); c.rotate(-0.012); c.globalAlpha = a0;
+  c.save(); c.translate(W / 2, 520 - up + (1 - a0) * 30); c.rotate(-0.012); c.globalAlpha = a0;
   panel(c, -620, -260, 1240, 500, { fill: '#e8dcc0', r: 14, stroke: OUT, inner: false });
   for (let k = 0; k < 9; k++) line(c, -560, -150 + k * 46, 560, -150 + k * 46, 'rgba(90,60,40,0.18)', 2);
   c.fillStyle = 'rgba(125,14,32,0.5)'; circ(c, 540, 190, 34); c.fill(); circ(c, 500, 210, 12); c.fill();
   c.restore(); c.globalAlpha = 1;
-  txt(c, 'Chapter ' + C.num + ' · ' + C.name, W / 2, 180, 34, P.fog, { lw: 5 });
-  L.forEach((l, i) => { const a = clamp((st - 0.6 - i * 1.1) / 0.8, 0, 1); c.globalAlpha = a * a0; txt(c, l, W / 2, 380 + i * 76, i ? 38 : 30, i ? '#2a1a14' : '#7a5a44', { font: i ? FONT_TITLE : FONT_UI, outline: false }); });
+  txt(c, 'Chapter ' + C.num + ' · ' + C.name, W / 2, 180 - up, 34, P.fog, { lw: 5 });
+  L.forEach((l, i) => { const a = clamp((st - 0.6 - i * 1.1) / 0.8, 0, 1); c.globalAlpha = a * a0; txt(c, l, W / 2, 380 - up + i * 76, i ? 38 : 30, i ? '#2a1a14' : '#7a5a44', { font: i ? FONT_TITLE : FONT_UI, outline: false }); });
   c.globalAlpha = 1;
-  if (st > 1.4) { c.globalAlpha = 0.5 + Math.sin(t * 3) * 0.3; txt(c, 'Press to continue', W / 2, H - 70, 26, P.fog); c.globalAlpha = 1; }
+  if (st > 1.4) { c.globalAlpha = 0.5 + Math.sin(t * 3) * 0.3; txt(c, pressWord() + ' to continue', W / 2, H - (up ? 46 : 70), 26, P.fog); c.globalAlpha = 1; }
   if (st > 1.2 && (Input.confirmP() || Input.mouse.pressed || Input.backP())) { Sound.play('uiClick'); go('shop', () => { rollShop(); }); }
 }
 
@@ -6219,6 +6446,7 @@ function screenPlay(c, t, alpha) {
   renderWorld(c, paused ? 1 : alpha, G.total);
   renderScreenFx(c, t);
   drawHUD(c, t);
+  Touch.draw(c, t);
   if (App.overlay === 'levelup') overlayLevelUp(c, t);
   else if (App.overlay === 'chest') overlayChest(c, t);
   else if (App.overlay === 'pause') overlayPause(c, t);
@@ -6230,7 +6458,7 @@ function screenPlay(c, t, alpha) {
   }
 }
 function openOverlay(name) {
-  App.overlay = name; App.ov = { t: 0 }; UI.reset(); UI.lockT = 0.35;
+  App.overlay = name; App.ov = { t: 0 }; UI.reset(); UI.lockT = Input.usingTouch() && name !== 'pause' ? 0.6 : 0.35; // a dash tap must not pick a card
   if (name === 'levelup') { App.ov.choices = rollChoices(Math.random() < 0.08 * G.stats.luck + 0.1 ? 4 : 3); Sound.play('levelup'); Input.rumble(0.1, 0.35, 140); G.levelQueue--; FX.ring(G.player.x, G.player.y, 10, 300, 0.6, '#b06bff', 10); }
   if (name === 'chest') { const n = G.chestQueue.shift(); App.ov.n = n; App.ov.items = rollChoices(n); App.ov.coins = Math.round((n === 3 ? 30 : 10 + RI(0, 10)) * G.stats.greed); App.ov.applied = false; G.chests++; Save.data.stats.chests++; Sound.play('chest'); }
   if (name === 'pause') Sound.play('uiClick');
@@ -6238,14 +6466,14 @@ function openOverlay(name) {
 function overlayLevelUp(c, t) {
   const ov = App.ov; ov.t += 1 / 60;
   c.fillStyle = 'rgba(8,4,12,0.72)'; c.fillRect(0, 0, W, H);
-  const k = Ease.outBack(Math.min(1, ov.t / 0.4));
-  c.save(); c.translate(W / 2, 160); c.scale(k, k); txt(c, 'Level ' + G.level, 0, 0, 96, P.flame2, { font: FONT_TITLE, lw: 12 }); c.restore();
-  txt(c, 'Choose a gift from the dark', W / 2, 235, 30, P.fog);
-  const n = ov.choices.length, cw = 330, chh = 440, gap = 30, x0 = W / 2 - (n * cw + (n - 1) * gap) / 2;
+  const K = Screen.compact, k = Ease.outBack(Math.min(1, ov.t / 0.4));
+  c.save(); c.translate(W / 2, K ? 52 : 160); c.scale(k, k); txt(c, 'Level ' + G.level, 0, 0, K ? 66 : 96, P.flame2, { font: FONT_TITLE, lw: 12 }); c.restore();
+  txt(c, 'Choose a gift from the dark', W / 2, K ? 104 : 235, K ? 26 : 30, P.fog);
+  const n = ov.choices.length, gap = K ? 20 : 30, cw = K ? Math.min(350, (W - 60 - (n - 1) * gap) / n) : 330, chh = 440, x0 = W / 2 - (n * cw + (n - 1) * gap) / 2;
   ov.choices.forEach((o, i) => {
     const info = choiceInfo(o), x = x0 + i * (cw + gap);
     const ap = Ease.outBack(clamp((ov.t - 0.1 - i * 0.07) / 0.35, 0, 1));
-    const y = 300 + (1 - ap) * 300;
+    const y = (K ? 140 : 300) + (1 - ap) * 300;
     if (UI.button(c, 'lu' + i, x, y, cw, chh, '', {
       hotkey: 'Digit' + (i + 1), silent: true,
       draw: (c, w, h, foc) => {
@@ -6260,20 +6488,20 @@ function overlayLevelUp(c, t) {
         const dl = wrapText(c, info.desc, w - 44, 24);
         dl.forEach((l, k2) => txt(c, l, 0, -h / 2 + 300 + (nl.length - 1) * 38 + k2 * 30, 24, '#e6dccb', { lw: 4 }));
         if (o.kind === 'weapon' && o.lvl > 1) { for (let k2 = 0; k2 < 6; k2++) { c.fillStyle = k2 < o.lvl - 1 ? P.flame : k2 === o.lvl - 1 ? (Math.floor(t * 4) % 2 ? P.flame2 : P.flame) : '#3a2c44'; c.fillRect(-60 + k2 * 21, h / 2 - 42, 16, 8); } }
-        txt(c, String(i + 1), -w / 2 + 26, -h / 2 + 28, 22, '#6d6077', { lw: 3 });
+        if (!Input.usingTouch()) txt(c, String(i + 1), -w / 2 + 26, -h / 2 + 28, 22, '#6d6077', { lw: 3 });
         c.globalAlpha = 1;
       },
     })) { applyChoice(o); Sound.play('pick'); FX.burst(G.player.x, G.player.y, 24, { col: info.color, spd: 360, life: 0.6, size: 4 }); closeOverlay(); }
   });
-  if (G.rerolls > 0 && UI.button(c, 'reroll', W / 2 - 150, 790, 300, 60, 'Reroll (' + G.rerolls + ')', { size: 28, hotkey: 'KeyR', pad: 3, icon: 'reroll', sub: Input.usingPad() ? undefined : undefined })) { G.rerolls--; ov.choices = rollChoices(ov.choices.length); ov.t = 0.1; }
+  if (G.rerolls > 0 && UI.button(c, 'reroll', W / 2 - 150, K ? 612 : 790, 300, K ? 80 : 60, 'Reroll (' + G.rerolls + ')', { size: 28, hotkey: 'KeyR', pad: 3, icon: 'reroll', sub: Input.usingPad() ? undefined : undefined })) { G.rerolls--; ov.choices = rollChoices(ov.choices.length); ov.t = 0.1; }
   promptBar(c, [{ pad: 'DP', key: '1-' + n, label: 'Pick' }, { pad: 'A', key: 'Enter', label: 'Choose' }].concat(G.rerolls > 0 ? [{ pad: 'Y', key: 'R', label: 'Reroll' }] : []), W / 2, H - 60, 32);
 }
 function closeOverlay() { App.overlay = null; UI.reset(); }
 function overlayChest(c, t) {
   const ov = App.ov; ov.t += 1 / 60;
   c.fillStyle = 'rgba(8,4,12,0.78)'; c.fillRect(0, 0, W, H);
-  const openT = 1.1;
-  c.save(); c.translate(W / 2, 470);
+  const openT = 1.1, up = Screen.compact ? 150 : 0;
+  c.save(); c.translate(W / 2, 470 - up);
   if (ov.t < openT) { const sh = ov.t / openT * 8; c.translate(V(-sh, sh), V(-sh, sh)); c.scale(4 + ov.t * 0.5, 4 + ov.t * 0.5); WorldArt.pickup(c, 'chest', 0, 0, 1); if (ov.t > 0.2 && Math.floor(ov.t * 10) % 3 === 0) Sound.play('tick', { pitch: 1 + ov.t }); }
   else {
     if (!ov.opened) { ov.opened = true; Sound.play('chestOpen'); Input.rumble(0.5, 0.7, 350); G.flash = 0.5; G.flashCol = '#ffe4a8'; }
@@ -6286,14 +6514,14 @@ function overlayChest(c, t) {
     c.restore(); c.globalAlpha = 1;
   }
   c.restore();
-  txt(c, ov.n === 3 ? 'A Great Reliquary' : 'A Reliquary', W / 2, 140, 76, P.gold, { font: FONT_TITLE, lw: 10 });
+  txt(c, ov.n === 3 ? 'A Great Reliquary' : 'A Reliquary', W / 2, up ? 60 : 140, up ? 64 : 76, P.gold, { font: FONT_TITLE, lw: 10 });
   if (ov.t >= openT) {
     const items = ov.items, n = items.length, gap = 300;
     if (!ov.applied) { ov.applied = true; for (const o of items) applyChoice(o); addCoins(ov.coins); }
     items.forEach((o, i) => {
       const k = clamp((ov.t - openT - i * 0.45) / 0.5, 0, 1);
       if (k <= 0) return;
-      const info = choiceInfo(o), x = W / 2 + (i - (n - 1) / 2) * gap, y = 470 - Ease.outBack(k) * 40;
+      const info = choiceInfo(o), x = W / 2 + (i - (n - 1) / 2) * gap, y = 470 - up - Ease.outBack(k) * 40;
       const roll = k < 0.6;
       c.save(); c.translate(x, y); c.scale(Ease.outBack(k), Ease.outBack(k));
       circ(c, 0, 0, 80); fs(c, '#1d1424', 5);
@@ -6304,37 +6532,42 @@ function overlayChest(c, t) {
     });
     const done = ov.t > openT + n * 0.45 + 0.6;
     if (done) {
-      txt(c, '+' + ov.coins + ' coins', W / 2, 740, 34, P.gold);
-      if (UI.button(c, 'chestok', W / 2 - 160, 800, 320, 70, 'Continue', { size: 34, pad: 1 })) closeOverlay();
+      txt(c, '+' + ov.coins + ' coins', W / 2, up ? 548 : 740, 34, P.gold);
+      if (UI.button(c, 'chestok', W / 2 - 160, up ? 592 : 800, 320, up ? 88 : 70, 'Continue', { size: 34, pad: 1 })) closeOverlay();
       promptBar(c, [{ pad: 'A', key: 'Enter', label: 'Continue' }], W / 2, H - 60, 32);
     }
   }
 }
 function overlayPause(c, t) {
   c.fillStyle = 'rgba(8,4,12,0.8)'; c.fillRect(0, 0, W, H);
-  txt(c, 'Paused', W / 2, 150, 100, P.bone, { font: FONT_TITLE, lw: 12 });
+  // phones: the build on the left, the buttons on the right
+  const K = Screen.compact, mx = K ? (W - 460) / 2 : W / 2, up = K ? 70 : 0;
+  txt(c, 'Paused', mx, 150 - up, K ? 84 : 100, P.bone, { font: FONT_TITLE, lw: 12 });
   // build summary
-  txt(c, 'Your light', W / 2, 260, 30, P.fog);
-  let x = W / 2 - (G.weapons.length * 90) / 2 + 45;
-  for (const w of G.weapons) { circ(c, x, 330, 38); fs(c, '#241a2e', 4); c.save(); c.translate(x, 328); Icons[w.id](c, 54, t); c.restore(); txt(c, 'Lv ' + w.lvl, x, 384, 20, P.flame2, { lw: 4 }); x += 90; }
+  txt(c, 'Your light', mx, 260 - up, 30, P.fog);
+  let x = mx - (G.weapons.length * 90) / 2 + 45;
+  for (const w of G.weapons) { circ(c, x, 330 - up, 38); fs(c, '#241a2e', 4); c.save(); c.translate(x, 328 - up); Icons[w.id](c, 54, t); c.restore(); txt(c, 'Lv ' + w.lvl, x, 384 - up, 20, P.flame2, { lw: 4 }); x += 90; }
   const rel = Object.keys(G.relics);
-  x = W / 2 - (rel.length * 74) / 2 + 37;
-  for (const id of rel) { circ(c, x, 440, 30); fs(c, '#241a2e', 3); c.save(); c.translate(x, 440); Icons[RELICS[id].icon](c, 42, t); c.restore(); txt(c, String(G.relics[id]), x + 22, 462, 18, P.lilac, { lw: 4 }); x += 74; }
-  const bx = W / 2 - 200;
+  x = mx - (rel.length * 74) / 2 + 37;
+  for (const id of rel) { circ(c, x, 440 - up, 30); fs(c, '#241a2e', 3); c.save(); c.translate(x, 440 - up); Icons[RELICS[id].icon](c, 42, t); c.restore(); txt(c, String(G.relics[id]), x + 22, 462 - up, 18, P.lilac, { lw: 4 }); x += 74; }
+  const bx = K ? W - 440 : W / 2 - 200, bh = K ? 92 : 68, gy = K ? 112 : 78, by = i => (K ? 146 : 520) + i * gy;
   if (App.confirm === 'abandon') {
-    txt(c, 'Abandon this run? Your coins will be kept.', W / 2, 560, 32, P.rose);
-    if (UI.button(c, 'ab_yes', bx - 110, 610, 300, 70, 'Abandon', { hot: '#6a1a2a' })) { App.confirm = null; App.overlay = null; G.abandoned = true; endRun(false); go('gameover'); }
-    if (UI.button(c, 'ab_no', bx + 210, 610, 300, 70, 'Keep going', { back: true }) || Input.backP()) { App.confirm = null; UI.reset(); }
+    const ax = K ? mx - 200 : bx, ay = K ? 540 : 610;
+    txt(c, 'Abandon this run? Your coins will be kept.', mx, ay - 50, 32, P.rose);
+    if (UI.button(c, 'ab_yes', ax - 110, ay, 300, K ? 88 : 70, 'Abandon', { hot: '#6a1a2a' })) { App.confirm = null; App.overlay = null; G.abandoned = true; endRun(false); go('gameover'); }
+    if (UI.button(c, 'ab_no', ax + 210, ay, 300, K ? 88 : 70, 'Keep going', { back: true }) || Input.backP()) { App.confirm = null; UI.reset(); }
     return;
   }
-  if (UI.button(c, 'resume', bx, 520, 400, 68, 'Resume', { size: 38 }) || ((Input.pauseP() || Input.gpP(1)) && UI.lockT <= 0)) { closeOverlay(); Sound.play('uiBack'); }
-  if (UI.button(c, 'psettings', bx, 598, 400, 68, 'Settings')) { App.settingsBack = 'play'; go('settings'); }
-  if (UI.button(c, 'psave', bx, 676, 400, 68, 'Save & Quit', { size: 34 })) { RunSave.save(); App.overlay = null; go('title', () => { Music.set('menu'); toast('Run saved', 'Choose Continue on the title screen', 'SAVED'); }); }
-  if (UI.button(c, 'abandon', bx, 754, 400, 68, 'Abandon Run', { hot: '#5a1a2a' })) { App.confirm = 'abandon'; UI.reset(); }
-  txt(c, 'Kills ' + G.kills + '   ·   Coins ' + G.coins + '   ·   Time ' + fmtTime(G.total), W / 2, 858, 26, P.fog);
+  if (UI.button(c, 'resume', bx, by(0), 400, bh, 'Resume', { size: 38 }) || ((Input.pauseP() || Input.gpP(1)) && UI.lockT <= 0)) { closeOverlay(); Sound.play('uiBack'); }
+  if (UI.button(c, 'psettings', bx, by(1), 400, bh, 'Settings')) { App.settingsBack = 'play'; go('settings'); }
+  if (UI.button(c, 'psave', bx, by(2), 400, bh, 'Save & Quit', { size: 34 })) { RunSave.save(); App.overlay = null; go('title', () => { Music.set('menu'); toast('Run saved', 'Choose Continue on the title screen', 'SAVED'); }); }
+  if (UI.button(c, 'abandon', bx, by(3), 400, bh, 'Abandon Run', { hot: '#5a1a2a' })) { App.confirm = 'abandon'; UI.reset(); }
+  txt(c, 'Kills ' + G.kills + '   ·   Coins ' + G.coins + '   ·   Time ' + fmtTime(G.total), mx, K ? 470 : 858, 26, P.fog);
   const Sx = G.stats, pct = v => (v >= 1 ? '+' : '') + Math.round((v - 1) * 100) + '%';
-  txt(c, 'Damage ' + pct(Sx.might) + '   ·   Range ' + pct(Sx.range) + '   ·   Area ' + pct(Sx.area) + '   ·   Cooldowns ' + pct(Sx.cdMul) + '   ·   Armor ' + Sx.armor + '   ·   Dread ' + dreadShown(), W / 2, 902, 24, P.lilac);
-  txt(c, 'Your run saves on its own. Close the game any time and Continue later.', W / 2, 946, 20, P.fog, { lw: 3 });
+  const bits = ['Damage ' + pct(Sx.might), 'Range ' + pct(Sx.range), 'Area ' + pct(Sx.area), 'Cooldowns ' + pct(Sx.cdMul), 'Armor ' + Sx.armor, 'Dread ' + dreadShown()], sep = '   ·   ';
+  if (K) { txt(c, bits.slice(0, 3).join(sep), mx, 520, 24, P.lilac); txt(c, bits.slice(3).join(sep), mx, 558, 24, P.lilac); }
+  else txt(c, bits.join(sep), W / 2, 902, 24, P.lilac);
+  txt(c, 'Your run saves on its own. Close the game any time and Continue later.', mx, K ? 620 : 946, 20, P.fog, { lw: 3 });
 }
 
 /* ------------------------------ SHOP ------------------------------ */
@@ -6369,18 +6602,20 @@ function rollShop() {
 function screenShop(c, t) {
   drawMenuBG(c, t, 0.55);
   const S = App.shop;
-  drawMerchant(c, 260, 600, 2.4, t);
-  const ll = wrapText(c, S.line, 300, 22), bh = 34 + ll.length * 26;
-  panel(c, 100, 320 - bh, 340, bh, { fill: '#f1e4c8', r: 18, stroke: OUT, inner: false });
-  ll.forEach((l, i) => txt(c, l, 270, 320 - bh + 30 + i * 26, 22, OUT, { outline: false }));
-  txt(c, 'Old Tallow\'s Candle Market', W / 2 + 120, 90, 70, P.bone, { font: FONT_TITLE, lw: 10 });
-  txt(c, 'Chapter ' + CHAPTERS[G.chapter].num + ' cleared. Spend your coins before you descend.', W / 2 + 120, 150, 28, P.fog);
-  c.save(); c.translate(W - 220, 210); Icons.coin(c, 40); c.restore();
-  txt(c, String(G.coins), W - 190, 212, 44, P.gold, { align: 'left' });
-  txt(c, 'Health ' + Math.ceil(G.player.hp) + ' / ' + G.stats.maxHp, W - 120, 260, 24, P.rose, { align: 'right' });
-  const cw = 330, chh = 400, x0 = 560, y0 = 290;
+  const K = Screen.compact, cg = K ? 16 : 24, cw = K ? clamp((W - 290) / 3 - cg, 290, 330) : 330, x0 = K ? W - 3 * (cw + cg) - 8 : 560;
+  const mx = K ? x0 / 2 : 260, bb = K ? 300 : 320, tx = K ? (x0 + W) / 2 : W / 2 + 120; // merchant, speech bubble bottom, title
+  drawMerchant(c, mx, K ? 470 : 600, K ? 1.5 : 2.4, t);
+  const pw = K ? Math.min(340, x0 - 24) : 340, ll = wrapText(c, S.line, pw - 40, 22), bh = 34 + ll.length * 26;
+  panel(c, mx + 10 - pw / 2 - (K ? 10 : 0), bb - bh, pw, bh, { fill: '#f1e4c8', r: 18, stroke: OUT, inner: false });
+  ll.forEach((l, i) => txt(c, l, K ? mx : 270, bb - bh + 30 + i * 26, 22, OUT, { outline: false }));
+  txt(c, 'Old Tallow\'s Candle Market', tx, K ? 46 : 90, K ? 52 : 70, P.bone, { font: FONT_TITLE, lw: 10 });
+  if (!K) txt(c, 'Chapter ' + CHAPTERS[G.chapter].num + ' cleared. Spend your coins before you descend.', W / 2 + 120, 150, 28, P.fog);
+  c.save(); c.translate(K ? mx - 40 : W - 220, K ? 620 : 210); Icons.coin(c, 40); c.restore();
+  txt(c, String(G.coins), K ? mx - 10 : W - 190, K ? 622 : 212, 44, P.gold, { align: 'left' });
+  txt(c, 'Health ' + Math.ceil(G.player.hp) + ' / ' + G.stats.maxHp, K ? mx : W - 120, K ? 670 : 260, 24, P.rose, { align: K ? 'center' : 'right' });
+  const chh = K ? 380 : 400, y0 = K ? 92 : 290;
   S.offers.forEach((of, i) => {
-    const info = choiceInfo(of.o), x = x0 + i * (cw + 24), afford = G.coins >= of.price;
+    const info = choiceInfo(of.o), x = x0 + i * (cw + cg), afford = G.coins >= of.price;
     if (UI.button(c, 'sh' + i, x, y0, cw, chh, '', {
       disabled: of.sold || !afford, silent: true,
       draw: (c, w, h, foc) => {
@@ -6397,13 +6632,13 @@ function screenShop(c, t) {
       },
     })) { G.coins -= of.price; of.sold = true; applyChoice(of.o); Sound.play('buy'); }
   });
-  const by = 730, bw = 330;
+  const by = K ? 488 : 730, bw = cw, sh = K ? 80 : 76;
   const full = G.player.hp >= G.stats.maxHp;
-  if (UI.button(c, 'heal', x0, by, bw, 76, 'Mend · ' + S.heal, { size: 28, icon: 'heal', disabled: G.coins < S.heal || full, sub: '' })) { G.coins -= S.heal; healPlayer(Math.round(G.stats.maxHp * 0.5)); Sound.play('buy'); }
-  if (UI.button(c, 'wax', x0 + bw + 24, by, bw, 76, (S.waxBought ? 'Sold out' : 'Wax Heart · ' + S.wax), { size: 26, icon: 'maxhp', disabled: G.coins < S.wax || S.waxBought })) { G.coins -= S.wax; S.waxBought = true; G.bonusHp = (G.bonusHp || 0) + 15; computeStats(); G.player.hp += 15; Sound.play('buy'); }
-  if (UI.button(c, 'rer', x0 + 2 * (bw + 24), by, bw, 76, 'New wares · ' + S.reroll, { size: 26, icon: 'reroll', disabled: G.coins < S.reroll })) { G.coins -= S.reroll; S.reroll = Math.round(S.reroll * 1.6); const keep = S.offers; rollShop(); App.shop.reroll = S.reroll; App.shop.heal = S.heal; App.shop.wax = S.wax; App.shop.waxBought = S.waxBought; App.shop.line = 'Fresh from the grave, these.'; Sound.play('coin'); }
-  txt(c, 'Mend heals half your health. Wax Heart adds 15 max health.', x0 + 517, 836, 20, P.fog, { lw: 3 });
-  if (UI.button(c, 'descend', W / 2 + 120 - 230, 900, 460, 88, 'Descend to Chapter ' + CHAPTERS[G.chapter + 1].num, { size: 36, hot: '#5a2a36', glow: P.flame2 })) {
+  if (UI.button(c, 'heal', x0, by, bw, sh, 'Mend · ' + S.heal, { size: 28, icon: 'heal', disabled: G.coins < S.heal || full, sub: '' })) { G.coins -= S.heal; healPlayer(Math.round(G.stats.maxHp * 0.5)); Sound.play('buy'); }
+  if (UI.button(c, 'wax', x0 + bw + cg, by, bw, sh, (S.waxBought ? 'Sold out' : 'Wax Heart · ' + S.wax), { size: 26, icon: 'maxhp', disabled: G.coins < S.wax || S.waxBought })) { G.coins -= S.wax; S.waxBought = true; G.bonusHp = (G.bonusHp || 0) + 15; computeStats(); G.player.hp += 15; Sound.play('buy'); }
+  if (UI.button(c, 'rer', x0 + 2 * (bw + cg), by, bw, sh, 'New wares · ' + S.reroll, { size: 26, icon: 'reroll', disabled: G.coins < S.reroll })) { G.coins -= S.reroll; S.reroll = Math.round(S.reroll * 1.6); const keep = S.offers; rollShop(); App.shop.reroll = S.reroll; App.shop.heal = S.heal; App.shop.wax = S.wax; App.shop.waxBought = S.waxBought; App.shop.line = 'Fresh from the grave, these.'; Sound.play('coin'); }
+  txt(c, 'Mend heals half your health. Wax Heart adds 15 max health.', K ? tx : x0 + 517, K ? 590 : 836, 20, P.fog, { lw: 3 });
+  if (UI.button(c, 'descend', tx - 230, K ? 616 : 900, 460, 88, 'Descend to Chapter ' + CHAPTERS[G.chapter + 1].num, { size: 36, hot: '#5a2a36', glow: P.flame2 })) {
     go('chapter', () => { loadChapter(G.chapter + 1); FX.clear(); });
   }
 }
@@ -6455,41 +6690,44 @@ function resultStats(c, y) {
 function screenGameOver(c, t) {
   drawMenuBG(c, t, 0.65);
   const st = App.st;
-  const k = Ease.outCubic(Math.min(1, st / 1.2));
+  const K = Screen.compact, k = Ease.outCubic(Math.min(1, st / 1.2));
   c.globalAlpha = k;
-  txt(c, G.abandoned ? 'You let the flame gutter' : 'Your flame went out', W / 2, 180, 96, P.rose, { font: FONT_TITLE, lw: 12 });
-  txt(c, 'The dark of Gloam closes over a little puddle of wax.', W / 2, 260, 28, P.fog);
+  txt(c, G.abandoned ? 'You let the flame gutter' : 'Your flame went out', W / 2, K ? 80 : 180, K ? 80 : 96, P.rose, { font: FONT_TITLE, lw: 12 });
+  txt(c, 'The dark of Gloam closes over a little puddle of wax.', W / 2, K ? 144 : 260, 28, P.fog);
   c.globalAlpha = 1;
-  resultStats(c, 360);
+  resultStats(c, K ? 214 : 360);
   if (st < 0.8) return;
-  if (UI.button(c, 'again', W / 2 - 330, 760, 310, 80, 'Try again', { size: 36, hot: '#5a2a36' })) { const L = App.lastRun; startRun(L.mode, L.ch, L.hard); }
-  if (UI.button(c, 'menu', W / 2 + 20, 760, 310, 80, 'Main menu', { size: 36 })) { go('title', () => Music.set('menu')); }
+  if (UI.button(c, 'again', W / 2 - 330, K ? 590 : 760, 310, K ? 92 : 80, 'Try again', { size: 36, hot: '#5a2a36' })) { const L = App.lastRun; startRun(L.mode, L.ch, L.hard); }
+  if (UI.button(c, 'menu', W / 2 + 20, K ? 590 : 760, 310, K ? 92 : 80, 'Main menu', { size: 36 })) { go('title', () => Music.set('menu')); }
 }
 function screenVictory(c, t) {
   drawMenuBG(c, t, 0.4);
   const st = App.st;
   c.globalCompositeOperation = 'lighter'; c.globalAlpha = 0.3; c.drawImage(glowSprite('rgba(255,190,90,1)'), W / 2 - 600, -300, 1200, 900); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
-  drawCharPortrait(c, G.charId, W / 2, 200, 2.4, t);
-  const E = STORY.ending; E.forEach((l, i) => { const a = clamp((st - 0.5 - i * 1.3) / 0.9, 0, 1); c.globalAlpha = a; txt(c, l, W / 2, 330 + i * 46, 30, i === E.length - 1 ? P.flame2 : P.bone, { lw: 6 }); });
-  { const a = clamp((st - 0.5 - E.length * 1.3) / 0.9, 0, 1); c.globalAlpha = a; txt(c, STORY.epilogue, W / 2, 330 + E.length * 46 + 16, 24, P.fog, { lw: 4 }); }
+  const K = Screen.compact, sa = clamp((st - 9.6) / 0.8, 0, 1), y0 = K ? 230 : 330;
+  drawCharPortrait(c, G.charId, W / 2, K ? 120 : 200, K ? 2 : 2.4, t);
+  const fadeOut = K ? 1 - sa : 1; // phones show the ending first, then the results in its place
+  const E = STORY.ending; E.forEach((l, i) => { const a = fadeOut * clamp((st - 0.5 - i * 1.3) / 0.9, 0, 1); c.globalAlpha = a; txt(c, l, W / 2, y0 + i * 46, 30, i === E.length - 1 ? P.flame2 : P.bone, { lw: 6 }); });
+  { const a = fadeOut * clamp((st - 0.5 - E.length * 1.3) / 0.9, 0, 1); c.globalAlpha = a; txt(c, STORY.epilogue, W / 2, y0 + E.length * 46 + 16, 24, P.fog, { lw: 4 }); }
   c.globalAlpha = 1;
-  const sa = clamp((st - 9.6) / 0.8, 0, 1);
   if (sa <= 0) { if (st > 1 && (Input.confirmP() || Input.mouse.pressed)) App.st = 9.6; return; }
   c.globalAlpha = sa;
-  txt(c, G.hard ? 'The Descent is complete · HARD' : 'The Descent is complete', W / 2, 660, 48, P.gold, { font: FONT_TITLE, lw: 8 });
-  resultStats(c, 715);
+  txt(c, G.hard ? 'The Descent is complete · HARD' : 'The Descent is complete', W / 2, K ? 240 : 660, 48, P.gold, { font: FONT_TITLE, lw: 8 });
+  resultStats(c, K ? 306 : 715);
   c.globalAlpha = 1;
-  if (UI.button(c, 'menu', W / 2 - 180, 985, 360, 72, 'Main menu', { size: 34 })) go('title', () => Music.set('menu'));
+  if (UI.button(c, 'menu', W / 2 - 180, K ? 612 : 985, 360, K ? 84 : 72, 'Main menu', { size: 34 })) go('title', () => Music.set('menu'));
 }
 
 /* ------------------------------ SHRINE ------------------------------ */
 function screenShrine(c, t) {
   drawMenuBG(c, t, 0.55);
-  txt(c, 'The Wax Shrine', W / 2, 90, 80, P.bone, { font: FONT_TITLE, lw: 10 });
-  txt(c, 'Offer coins to the shrine. Its blessings last through every death.', W / 2, 150, 28, P.fog);
-  c.save(); c.translate(W / 2 - 40, 205); Icons.coin(c, 36); c.restore();
-  txt(c, String(Save.data.coins), W / 2 - 14, 207, 40, P.gold, { align: 'left' });
-  const cw = 540, ch = 112, gx = 30, gy = 16, cols = 3, x0 = W / 2 - (cols * cw + (cols - 1) * gx) / 2, y0 = 260;
+  const K = Screen.compact;
+  txt(c, 'The Wax Shrine', W / 2, K ? 48 : 90, K ? 60 : 80, P.bone, { font: FONT_TITLE, lw: 10 });
+  txt(c, 'Offer coins to the shrine. Its blessings last through every death.', W / 2, K ? 100 : 150, K ? 24 : 28, P.fog);
+  c.save(); c.translate(K ? W - 170 : W / 2 - 40, K ? 48 : 205); Icons.coin(c, 36); c.restore();
+  txt(c, String(Save.data.coins), K ? W - 144 : W / 2 - 14, K ? 50 : 207, 40, P.gold, { align: 'left' });
+  const cols = K ? 2 : 3, gx = K ? 20 : 30, cw = K ? Math.min(640, (W - 80 - gx) / 2) : 540, ch = 112, gy = 16, x0 = W / 2 - (cols * cw + (cols - 1) * gx) / 2, y0 = K ? 142 : 260;
+  if (K) Scroll.begin(c, 'shrine', 0, 128, W, H - 128);
   META_ORDER.forEach((id, i) => {
     const m = META[id], r = metaRank(id), max = m.costs.length, cost = m.costs[r], afford = r < max && Save.data.coins >= cost;
     const x = x0 + (i % cols) * (cw + gx), y = y0 + Math.floor(i / cols) * (ch + gy);
@@ -6507,13 +6745,15 @@ function screenShrine(c, t) {
       },
     })) { Save.data.coins -= cost; Save.data.meta[id] = r + 1; Save.write(); Sound.play('buy'); }
   });
-  if (UI.button(c, 'back', 60, H - 110, 220, 64, 'Back', { back: true }) || (Input.backP() && UI.lockT <= 0)) { if (!UI.activated) Sound.play('uiBack'); go('title'); }
+  if (K) Scroll.end(c, y0 + Math.ceil(META_ORDER.length / cols) * (ch + gy) + 10);
+  if (UI.button(c, 'back', ...backBox(), 'Back', { back: true }) || (Input.backP() && UI.lockT <= 0)) { if (!UI.activated) Sound.play('uiBack'); go('title'); }
 }
 
 /* ------------------------------ GRIMOIRE ------------------------------ */
 function screenGrimoire(c, t) {
   drawMenuBG(c, t, 0.6);
-  txt(c, 'Grimoire', W / 2, 90, 80, P.bone, { font: FONT_TITLE, lw: 10 });
+  const K = Screen.compact, up = K ? 60 : 0;
+  txt(c, 'Grimoire', W / 2, K ? 48 : 90, K ? 60 : 80, P.bone, { font: FONT_TITLE, lw: 10 });
   const S = Save.data, st = S.stats;
   const rows = [
     ['Endless Night', 'Clear Chapter I', S.unlocks.endless], ['Moth', 'Banish 1,500 of the dead (' + Math.min(1500, st.kills) + ')', S.unlocks.moth],
@@ -6522,16 +6762,18 @@ function screenGrimoire(c, t) {
     ['Needle Rain', 'Open 8 reliquaries (' + Math.min(8, st.chests) + ')', S.weaponsUnlocked.needles], ['Ichor Trail', 'Survive 10:00 in Endless Night', S.weaponsUnlocked.ichor],
     ['Requiem Bell', 'Finish the campaign', S.weaponsUnlocked.bell],
   ];
+  if (K) Scroll.begin(c, 'grim', 0, 96, W, H - 96);
   rows.forEach((r, i) => {
-    const x = W / 2 - 560 + (i % 2) * 580, y = 170 + Math.floor(i / 2) * 104;
+    const x = W / 2 - 560 + (i % 2) * 580, y = 170 - up + Math.floor(i / 2) * 104;
     panel(c, x, y, 540, 88, { fill: r[2] ? '#2e2238' : '#1d1624', r: 16 });
     c.save(); c.translate(x + 44, y + 44); if (r[2]) { circ(c, 0, 0, 18); fs(c, P.flame, 3); line(c, -7, 0, -2, 6, OUT, 4); line(c, -2, 6, 8, -6, OUT, 4); } else Icons.lock(c, 34); c.restore();
     txt(c, r[0], x + 84, y + 30, 30, r[2] ? P.bone : '#8a7d96', { align: 'left', font: FONT_TITLE });
     txt(c, r[1], x + 84, y + 64, 21, r[2] ? P.fog : '#6d6077', { align: 'left', lw: 4 });
   });
   const ss = [['Runs', st.runs], ['Victories', st.wins], ['Hard victories', st.hardWins], ['Dead banished', st.kills], ['Bosses laid to rest', st.bossKills], ['Best endless', fmtTime(st.bestEndless)], ['Highest level', st.bestLevel], ['Time in the dark', fmtTime(st.playTime)]];
-  ss.forEach((r, i) => { const x = W / 2 - 600 + (i % 4) * 300, y = 720 + Math.floor(i / 4) * 80; txt(c, String(r[1]), x + 150, y, 36, P.bone); txt(c, r[0], x + 150, y + 34, 20, P.fog, { lw: 3 }); });
-  if (UI.button(c, 'back', 60, H - 110, 220, 64, 'Back', { back: true }) || (Input.backP() && UI.lockT <= 0)) { if (!UI.activated) Sound.play('uiBack'); go('title'); }
+  ss.forEach((r, i) => { const x = W / 2 - 600 + (i % 4) * 300, y = 720 - up + Math.floor(i / 4) * 80; txt(c, String(r[1]), x + 150, y, 36, P.bone); txt(c, r[0], x + 150, y + 34, 20, P.fog, { lw: 3 }); });
+  if (K) Scroll.end(c, 806);
+  if (UI.button(c, 'back', ...backBox(), 'Back', { back: true }) || (Input.backP() && UI.lockT <= 0)) { if (!UI.activated) Sound.play('uiBack'); go('title'); }
 }
 
 /* ------------------------------ BESTIARY ------------------------------ */
@@ -6549,22 +6791,25 @@ function drawSilhouette(c, half, draw, col) {
 // every creature you have banished, drawn and named; the rest stay shadows. Pick one to read its lore.
 function screenBestiary(c, t) {
   drawMenuBG(c, t, 0.6);
-  txt(c, 'Bestiary', W / 2, 70, 76, P.bone, { font: FONT_TITLE, lw: 10 });
+  const K = Screen.compact;
+  txt(c, 'Bestiary', W / 2, K ? 42 : 70, K ? 56 : 76, P.bone, { font: FONT_TITLE, lw: 10 });
   const seen = Save.data.seen, ids = Object.keys(ENEMIES).filter(k => ENEMIES[k].xp > 0), bids = Object.keys(BOSSES);
   const known = ids.filter(k => seen[k]).length + bids.filter(k => seen[k]).length;
-  txt(c, known + ' of ' + (ids.length + bids.length) + ' known', W / 2, 124, 26, P.fog);
+  txt(c, known + ' of ' + (ids.length + bids.length) + ' known' + (K ? ' · Tap one to read its lore' : ''), W / 2, K ? 88 : 124, K ? 22 : 26, P.fog);
   if (!App.next && App.bestFocus != null) { UI.focus = App.bestFocus; App.bestFocus = null; }
   let pick = null;
   const tile = (id, key, x, y, w, h, drawFn, name, nameCol, k) => {
     if (UI.button(c, 'bt_' + id, x - w / 2, y - h / 2, w, h, '', { silent: true, draw: (c, w2, h2, foc) => {
+      if (!Scroll.sees(y - h / 2, h)) return;
       if (foc) { rrect(c, -w2 / 2, -h2 / 2, w2, h2, 18); c.fillStyle = 'rgba(255,170,80,0.10)'; c.fill(); c.strokeStyle = 'rgba(255,190,110,0.55)'; c.lineWidth = 3; c.stroke(); }
       drawFn(c, foc);
       txt(c, k ? name : '???', 0, h2 / 2 - 18, 19, k ? nameCol : '#6d6077', { lw: 4 });
     } }) && k) { Sound.play('uiClick'); pick = key; }
   };
-  const cols = 11, cw = 160, x0 = W / 2 - (cols * cw) / 2 + cw / 2;
+  if (K) Scroll.begin(c, 'best', 0, 110, W, H - 110);
+  const top = K ? 196 : 220, cols = K ? Math.floor((W - 40) / 160) : 11, cw = 160, x0 = W / 2 - (cols * cw) / 2 + cw / 2;
   ids.forEach((id, i) => {
-    const x = x0 + (i % cols) * cw, y = 220 + Math.floor(i / cols) * 158, d = ENEMIES[id], k = seen[id];
+    const x = x0 + (i % cols) * cw, y = top + Math.floor(i / cols) * 158, d = ENEMIES[id], k = seen[id];
     tile(id, 'e_' + id, x, y, 152, 152, (c) => {
       c.save(); c.translate(0, -12 + Math.sin(t * 2 + i) * 3); const sc = 34 / Math.max(18, d.r); c.scale(1.3 * sc, 1.3 * sc); if (!k) c.globalAlpha = 0.6;
       WorldArt.shadow(c, 0, d.r * 0.9, d.r * 0.9);
@@ -6573,17 +6818,23 @@ function screenBestiary(c, t) {
       c.restore();
     }, d.name, P.bone, k);
   });
-  const by = 220 + Math.ceil(ids.length / cols) * 158 + 20, bw = 200, bx0 = W / 2 - (bids.length * bw) / 2 + bw / 2;
+  const by = top + Math.ceil(ids.length / cols) * 158 + 20, bcols = K && W < bids.length * 188 + 30 ? 4 : bids.length, bw = K ? 188 : 200, brow = 206, bx0 = W / 2 - (bcols * bw) / 2 + bw / 2;
   bids.forEach((id, i) => {
-    const x = bx0 + i * bw, k = seen[id], d = BOSSES[id];
-    tile(id, 'b_' + id, x, by, 190, 180, (c) => {
+    const x = bx0 + (i % bcols) * bw, k = seen[id], d = BOSSES[id];
+    tile(id, 'b_' + id, x, by + Math.floor(i / bcols) * brow, bw - 10, 180, (c) => {
       c.save(); c.translate(0, -18); c.scale(0.52, 0.52);
       const ba = { phase: 1, state: 'idle', look: 0, face: 1 };
       if (k) BossArt[id](c, d.r, t, ba); else { c.globalAlpha = 0.75; drawSilhouette(c, d.r * 2.5, o => BossArt[id](o, d.r, t, ba), '#3a2d46'); }
       c.restore();
     }, d.name, P.gold, k);
   });
-  // lore for whichever creature is in focus
+  if (K) Scroll.end(c, by + Math.ceil(bids.length / bcols) * brow - 96);
+  else bestiaryPanel(c, ids, bids, by, seen);
+  if (UI.button(c, 'back', ...backBox(), 'Back', { back: true }) || (Input.backP() && UI.lockT <= 0)) { if (!UI.activated) Sound.play('uiBack'); go('title'); }
+  else if (pick) openLore(pick, 'bestiary');
+}
+// lore for whichever creature is in focus
+function bestiaryPanel(c, ids, bids, by, seen) {
   const all = ids.map(id => ({ id, boss: false })).concat(bids.map(id => ({ id, boss: true }))), f = all[UI.focus];
   const px = 320, py = by + 104, pw = W - px - 60, ph = H - py - 22;
   panel(c, px, py, pw, ph, { fill: '#1c1424', r: 16 });
@@ -6602,13 +6853,11 @@ function screenBestiary(c, t) {
       txt(c, f.boss ? 'Lay it to rest to learn its story.' : 'Banish one to learn more about it.', px + 30, py + 74, 24, P.fog, { align: 'left', lw: 4 });
     }
   } else txt(c, 'Pick a creature to read about it.', px + 30, py + ph / 2, 24, P.fog, { align: 'left', lw: 4 });
-  if (UI.button(c, 'back', 60, H - 110, 220, 64, 'Back', { back: true }) || (Input.backP() && UI.lockT <= 0)) { if (!UI.activated) Sound.play('uiBack'); go('title'); }
-  else if (pick) openLore(pick, 'bestiary');
 }
 
 /* ------------------------------ LORE ------------------------------ */
 // The codex: every page of Gloam's story, unlocked as you play. Tabs on top, pages on the left, the page on the right.
-const LORE_LIST = { x: 60, y: 232, w: 500, h: 718, row: 62 };
+const LORE_LIST = { x: 60, y: 232, w: 500, h: 718, row: 62 }, LORE_LIST_PHONE = { x: 28, y: 186, w: 390, h: 510, row: 74 };
 function openLore(key, back) {
   const L = App.lore || (App.lore = { tab: 0, sel: 0, scroll: 0, sy: 0 });
   if (key) { // jump straight to one page, e.g. from the Bestiary
@@ -6644,36 +6893,40 @@ function loreArt(c, e, size, t, sil) {
 function screenLore(c, t) {
   drawMenuBG(c, t, 0.62);
   const L = App.lore || (App.lore = { tab: 0, sel: 0, scroll: 0, sy: 0, back: 'title' });
-  txt(c, 'Lore', W / 2, 70, 76, P.bone, { font: FONT_TITLE, lw: 10 });
+  const K = Screen.compact;
+  txt(c, 'Lore', W / 2, K ? 42 : 70, K ? 56 : 76, P.bone, { font: FONT_TITLE, lw: 10 });
   // page counts across every tab
   let all = 0, found = 0; const tabs = LORE_TABS.map(tb => { const es = loreEntries(tb.id); all += es.length; const f = es.filter(e => e.open).length; found += f; return { es, f }; });
-  txt(c, found + ' of ' + all + ' pages found', W / 2, 122, 24, P.fog, { lw: 4 });
+  txt(c, found + ' of ' + all + ' pages found', K ? W - 30 : W / 2, K ? 46 : 122, 24, P.fog, { lw: 4, align: K ? 'right' : 'center' });
   // tabs (LB/RB or Q/E to flip)
-  const NT = LORE_TABS.length, tw = 214, tg = 12, tx0 = W / 2 - (NT * tw + (NT - 1) * tg) / 2, ty = 150;
+  const NT = LORE_TABS.length, tg = K ? 8 : 12, tw = K ? (W - 32 - (NT - 1) * tg) / NT : 214, tx0 = W / 2 - (NT * tw + (NT - 1) * tg) / 2, ty = K ? 96 : 150, th = K ? 68 : 58;
   let newTab = -1;
   LORE_TABS.forEach((tb, i) => {
     const on = L.tab === i;
-    if (UI.button(c, 'lt_' + tb.id, tx0 + i * (tw + tg), ty, tw, 58, '', { draw: (c, w, h, foc) => {
+    if (UI.button(c, 'lt_' + tb.id, tx0 + i * (tw + tg), ty, tw, th, '', { draw: (c, w, h, foc) => {
       panel(c, -w / 2, -h / 2, w, h, { fill: on ? '#4a2a3e' : foc ? '#3a2838' : '#241a2e', r: 14, innerCol: on ? 'rgba(255,170,80,0.55)' : undefined });
       if (foc) { rrect(c, -w / 2 - 5, -h / 2 - 5, w + 10, h + 10, 18); c.strokeStyle = 'rgba(255,190,110,0.6)'; c.lineWidth = 3; c.stroke(); }
-      txt(c, tb.name, 0, -6, 27, on ? '#fff1d6' : P.bone, { lw: 5 });
+      txt(c, tb.name, 0, K ? -9 : -6, K ? 25 : 27, on ? '#fff1d6' : P.bone, { lw: 5 });
       txt(c, tabs[i].f + '/' + tabs[i].es.length, 0, 17, 15, on ? P.flame2 : P.fog, { lw: 3 });
     } })) newTab = i;
   });
   const prevT = Input.gpP(4) || Input.keyP('KeyQ'), nextT = Input.gpP(5) || Input.keyP('KeyE');
   if (UI.lockT <= 0 && (prevT || nextT)) { newTab = (L.tab + (nextT ? 1 : NT - 1)) % NT; Sound.play('uiHover'); }
   if (Input.usingPad()) { padGlyph(c, 'LB', tx0 - 44, ty + 29, 34); padGlyph(c, 'RB', tx0 + NT * (tw + tg) - tg + 44, ty + 29, 34); }
-  else { keyCap(c, 'Q', tx0 - 40, ty + 29, 30); keyCap(c, 'E', tx0 + NT * (tw + tg) - tg + 40, ty + 29, 30); }
+  else if (!Input.usingTouch()) { keyCap(c, 'Q', tx0 - 40, ty + 29, 30); keyCap(c, 'E', tx0 + NT * (tw + tg) - tg + 40, ty + 29, 30); }
   if (newTab >= 0 && newTab !== L.tab) { L.tab = newTab; L.sel = 0; L.scroll = 0; L.snap = true; L.focusPending = true; }
   const es = tabs[L.tab].es;
   if (L.sel >= es.length) L.sel = 0;
   // the page list (scrolls; only rows inside the list can be clicked)
-  const LL = LORE_LIST, base = UI.items.length;
+  const LL = K ? LORE_LIST_PHONE : LORE_LIST, base = UI.items.length;
   if (L.focusPending) { UI.focus = base + L.sel; L.focusPending = false; }
   const fIdx = UI.focus - base; if (fIdx >= 0 && fIdx < es.length && fIdx !== L.sel) { L.sel = fIdx; L.follow = true; }
   const maxScroll = Math.max(0, es.length * LL.row - 8 - LL.h);
   const m = Input.mouse;
   if (m.wheel && m.x >= LL.x && m.x <= LL.x + LL.w && m.y >= LL.y && m.y <= LL.y + LL.h) L.scroll += m.wheel * LL.row * 2;
+  const td = Touch.drag;
+  if (td.on && td.x0 >= LL.x && td.x0 <= LL.x + LL.w && td.y0 >= LL.y && td.y0 <= LL.y + LL.h) { L.scroll -= td.dy; L.sy -= td.dy; L.fling = lerp(L.fling || 0, -td.dy, 0.5); }
+  else if (L.fling) { L.scroll += L.fling; L.fling *= 0.93; if (Math.abs(L.fling) < 0.3) L.fling = 0; }
   if (L.follow || L.snap) { const sy = L.sel * LL.row; if (sy < L.scroll) L.scroll = sy; if (sy + LL.row > L.scroll + LL.h) L.scroll = sy + LL.row - LL.h; L.follow = false; }
   L.scroll = clamp(L.scroll, 0, maxScroll);
   if (L.snap) { L.sy = L.scroll; L.snap = false; } else L.sy = lerp(L.sy, L.scroll, 0.3);
@@ -6696,35 +6949,44 @@ function screenLore(c, t) {
     rrect(c, LL.x + LL.w + 2, by, 6, bh, 3); c.fillStyle = 'rgba(255,190,110,0.5)'; c.fill();
   }
   // the page itself
-  const e = es[L.sel], px = 610, py = 220, pw = W - px - 60, ph = H - py - 40;
+  const e = es[L.sel], px = K ? 446 : 610, py = K ? 176 : 220, pw = W - px - (K ? 16 : 60), ph = H - py - (K ? 12 : 40);
+  // phones: a smaller picture, and long pages scroll
+  const as = K ? 150 : 230, ax = K ? 110 : 170, ay = K ? 100 : 150, ty0 = K ? 72 : 110, body = K ? 220 : 340;
   panel(c, px, py, pw, ph, { fill: '#1c1424', r: 20 });
-  for (let k = 0; k < 3; k++) { c.globalAlpha = 0.05; line(c, px + 30, py + 296 + k * 6, px + pw - 30, py + 296 + k * 6, P.bone, 2); } c.globalAlpha = 1;
-  c.save(); c.translate(px + 170, py + 150 + Math.sin(t * 2) * 4); loreArt(c, e, 230, t); c.restore();
-  const tx = px + 330, tmax = pw - 370;
+  if (L.shown !== e.key) { L.shown = e.key; Scroll.reset('lorepage'); }
+  if (K) Scroll.begin(c, 'lorepage', px + 6, py + 6, pw - 12, ph - 12);
+  let bottom = 0;
+  for (let k = 0; k < 3; k++) { c.globalAlpha = 0.05; line(c, px + 30, py + body - 44 + k * 6, px + pw - 30, py + body - 44 + k * 6, P.bone, 2); } c.globalAlpha = 1;
+  c.save(); c.translate(px + ax, py + ay + Math.sin(t * 2) * 4); loreArt(c, e, as, t); c.restore();
+  const tx = px + (K ? 216 : 330), tmax = pw - (K ? 240 : 370);
   if (e.open) {
-    const nameSize = e.name.length > 18 ? 58 : 68;
-    txt(c, e.name, tx, py + 110, nameSize, L.tab === 4 ? P.gold : P.bone, { align: 'left', font: FONT_TITLE, lw: 9 });
-    wrapText(c, e.sub || '', tmax, 26).slice(0, 2).forEach((l, k) => txt(c, l, tx, py + 175 + k * 32, 26, P.flame2, { align: 'left', lw: 4 }));
-    let y = py + 340; const bw = pw - 100;
+    const nameSize = K ? 48 : e.name.length > 18 ? 58 : 68;
+    txt(c, e.name, tx, py + ty0, nameSize, L.tab === 4 ? P.gold : P.bone, { align: 'left', font: FONT_TITLE, lw: 9 });
+    wrapText(c, e.sub || '', tmax, 26).slice(0, 2).forEach((l, k) => txt(c, l, tx, py + ty0 + (K ? 50 : 65) + k * 32, 26, P.flame2, { align: 'left', lw: 4 }));
+    let y = py + body; const bw = pw - 100;
     wrapText(c, e.text, bw, 30).forEach(l => { txt(c, l, px + 50, y, 30, P.bone, { align: 'left', lw: 4 }); y += 42; });
     if (e.quote) { y += 16; wrapText(c, 'Last words: "' + e.quote + '"', bw, 27).forEach(l => { txt(c, l, px + 50, y, 27, P.gold, { align: 'left', lw: 4 }); y += 38; }); }
     (e.extra || []).forEach(x => { y += 16; wrapText(c, x, bw, 25).forEach(l => { txt(c, l, px + 50, y, 25, P.lilac, { align: 'left', lw: 4 }); y += 34; }); });
+    bottom = y + 10;
   } else {
-    txt(c, '???', tx, py + 110, 68, '#6d6077', { align: 'left', font: FONT_TITLE, lw: 9 });
-    txt(c, 'This page is still lost in the dark.', tx, py + 175, 26, P.fog, { align: 'left', lw: 4 });
-    c.save(); c.translate(px + 80, py + 360); Icons.lock(c, 44); c.restore();
-    if (e.hint) wrapText(c, 'To find it: ' + e.hint, pw - 200, 30).forEach((l, k) => txt(c, l, px + 120, py + 360 + k * 40, 30, P.fog, { align: 'left', lw: 4 }));
+    txt(c, '???', tx, py + ty0, K ? 48 : 68, '#6d6077', { align: 'left', font: FONT_TITLE, lw: 9 });
+    txt(c, 'This page is still lost in the dark.', tx, py + ty0 + 65, 26, P.fog, { align: 'left', lw: 4 });
+    c.save(); c.translate(px + 80, py + body + 20); Icons.lock(c, 44); c.restore();
+    if (e.hint) wrapText(c, 'To find it: ' + e.hint, pw - 200, 30).forEach((l, k) => txt(c, l, px + 120, py + body + 20 + k * 40, 30, P.fog, { align: 'left', lw: 4 }));
   }
-  if (UI.button(c, 'back', 60, H - 110, 220, 64, 'Back', { back: true }) || (Input.backP() && UI.lockT <= 0)) { if (!UI.activated) Sound.play('uiBack'); go(L.back || 'title'); }
+  if (K) Scroll.end(c, bottom);
+  if (UI.button(c, 'back', ...backBox(), 'Back', { back: true }) || (Input.backP() && UI.lockT <= 0)) { if (!UI.activated) Sound.play('uiBack'); go(L.back || 'title'); }
 }
 
 /* ------------------------------ SETTINGS ------------------------------ */
 function screenSettings(c, t) {
   if (App.settingsBack === 'play') { renderWorld(c, 1, G.total); c.fillStyle = 'rgba(8,4,12,0.88)'; c.fillRect(0, 0, W, H); }
   else drawMenuBG(c, t, 0.6);
-  txt(c, 'Settings', W / 2, 80, 80, P.bone, { font: FONT_TITLE, lw: 10 });
-  const S = Save.data.settings, lx = W / 2 - 760, rx = W / 2 + 120;
-  let y = 150;
+  const K = Screen.compact;
+  txt(c, 'Settings', W / 2, K ? 48 : 80, K ? 60 : 80, P.bone, { font: FONT_TITLE, lw: 10 });
+  const S = Save.data.settings, lx = K ? W / 2 - 340 : W / 2 - 760, rx = K ? W / 2 - 260 : W / 2 + 120, bh = K ? 78 : 64; // phones: one scrolling column
+  let y = K ? 112 : 150;
+  if (K) Scroll.begin(c, 'settings', 0, 96, W, H - 96);
   const slider = (id, label, key) => {
     txt(c, label, lx, y + 32, 30, P.bone, { align: 'left' });
     if (UI.button(c, id + '-', lx + 220, y, 64, 64, '–', { size: 40 })) { S[key] = Math.max(0, Math.round((S[key] - 0.1) * 10) / 10); Sound.applyVolumes(); Save.write(); }
@@ -6734,51 +6996,59 @@ function screenSettings(c, t) {
     y += 80;
   };
   slider('mv', 'Master', 'master'); slider('muv', 'Music', 'music'); slider('sv', 'Effects', 'sfx');
-  const toggle = (id, label, val, fn, sub) => { if (UI.button(c, id, lx, y, 680, 64, label + ': ' + val, { size: 30, sub })) fn(); y += 76; };
+  const toggle = (id, label, val, fn, sub) => { if (UI.button(c, id, lx, y, 680, bh, label + ': ' + val, { size: 30, sub })) fn(); y += bh + 12; };
   toggle('shake', 'Screen shake', S.shake > 0 ? 'On' : 'Off', () => { S.shake = S.shake > 0 ? 0 : 1; Save.write(); });
   toggle('camf', 'Camera lock-on sway', S.camFollow ? 'On' : 'Off', () => { S.camFollow = !S.camFollow; Save.write(); });
   toggle('rfx', 'Reduce effects', S.reduceFx ? 'On' : 'Off', () => { S.reduceFx = !S.reduceFx; Save.write(); });
   toggle('cb', 'Colorblind danger color', S.colorblind ? 'Yellow' : 'Red', () => { S.colorblind = !S.colorblind; Save.write(); });
   toggle('dn', 'Damage numbers', S.dmgNums ? 'On' : 'Off', () => { S.dmgNums = !S.dmgNums; Save.write(); });
   const aimNames = { auto: 'Auto-target nearest', hybrid: 'Mouse when moved, else auto', mouse: 'Always mouse' };
-  toggle('aim', 'Aim', aimNames[S.aim], () => { S.aim = S.aim === 'auto' ? 'hybrid' : S.aim === 'hybrid' ? 'mouse' : 'auto'; Save.write(); });
-  toggle('fs', 'Fullscreen', document.fullscreenElement ? 'On' : 'Off', () => { try { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen(); } catch (e) { } });
-  // right column: keyboard rebinding or controller layout
-  let ry = 150;
-  if (App.ctlTab === undefined) App.ctlTab = Input.usingPad() ? 'pad' : 'kb';
-  if (UI.button(c, 'tabkb', rx + 40, ry, 250, 56, 'Keyboard', { size: 26, fill: App.ctlTab === 'kb' ? '#4a2a3e' : '#221a2a' })) App.ctlTab = 'kb';
-  if (UI.button(c, 'tabpad', rx + 310, ry, 250, 56, 'Controller', { size: 26, fill: App.ctlTab === 'pad' ? '#4a2a3e' : '#221a2a' })) App.ctlTab = 'pad';
-  ry += 76;
-  if (App.ctlTab === 'kb') {
-    for (const k of ['up', 'left', 'down', 'right', 'dash']) {
-      const waiting = App.rebind === k;
-      txt(c, k[0].toUpperCase() + k.slice(1), rx + 40, ry + 32, 28, P.bone, { align: 'left' });
-      const keyName = Input.binds[k][0].replace('Key', '').replace('Arrow', '').replace('Left', ' L').replace('Right', ' R');
-      if (UI.button(c, 'rb' + k, rx + 220, ry, 300, 64, waiting ? 'Press a key...' : keyName, { size: 28, hot: waiting ? '#5a2a36' : undefined })) {
-        App.rebind = k;
-        Input.capture = code => { if (code !== 'Escape') { Save.data.settings.binds = Save.data.settings.binds || {}; Save.data.settings.binds[k] = code; Save.applyBinds(); Save.write(); } App.rebind = null; Sound.play('uiClick'); };
-      }
-      ry += 76;
-    }
-    if (UI.button(c, 'rbreset', rx + 220, ry, 300, 56, 'Default keys', { size: 24 })) { Save.data.settings.binds = null; Save.applyBinds(); Save.write(); }
-    ry += 70;
-    txt(c, 'Arrow keys always move. Esc or P pauses.', rx + 260, ry + 10, 20, P.fog, { lw: 3 });
+  if (!Input.usingTouch()) toggle('aim', 'Aim', aimNames[S.aim], () => { S.aim = S.aim === 'auto' ? 'hybrid' : S.aim === 'hybrid' ? 'mouse' : 'auto'; Save.write(); });
+  if (document.fullscreenEnabled || !Input.usingTouch()) toggle('fs', 'Fullscreen', document.fullscreenElement ? 'On' : 'Off', () => { try { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen(); } catch (e) { } });
+  // right column: keyboard rebinding, controller layout or touch help
+  let ry = K ? y : 150;
+  if (Input.usingTouch() && !Input.gp.connected) {
+    if (UI.button(c, 'rumble', K ? lx : rx - 40, ry, K ? 680 : 600, bh, 'Vibration: ' + (S.rumble ? 'On' : 'Off'), { size: 30 })) { S.rumble = !S.rumble; Save.write(); if (S.rumble) Input.rumble(0.4, 0.6, 220); }
+    ry += bh + 40;
+    ['Drag anywhere on the left side to move.', 'Tap anywhere on the right side to dash.', 'Your weapons aim and fire on their own.'].forEach(l => { txt(c, l, rx + 260, ry, 26, P.fog, { lw: 4 }); ry += 38; });
+    ry -= 30;
   } else {
-    const rows = [['LS', 'Move (D-pad too)'], ['RS', 'Aim (overrides auto-aim)'], ['A', 'Dash  ·  RB and RT dash too'], ['Start', 'Pause  ·  B resumes'], ['DP', 'Menus  ·  A choose, B back'], ['Y', 'Reroll a level-up']];
-    rows.forEach(([g, l], i) => { const yy = ry + 22 + i * 46; padGlyph(c, g, rx + 80, yy, 36); txt(c, l, rx + 130, yy + 1, 24, P.bone, { align: 'left', lw: 4 }); });
-    ry += rows.length * 46 + 10;
-    if (UI.button(c, 'rumble', rx + 40, ry, 520, 60, 'Vibration: ' + (S.rumble ? 'On' : 'Off'), { size: 28 })) { S.rumble = !S.rumble; Save.write(); if (S.rumble) Input.rumble(0.4, 0.6, 220); }
-    ry += 72;
-    txt(c, Input.gp.connected ? 'Connected: ' + Input.gp.id.replace(/\s*\(.*$/, '').slice(0, 44) : 'No controller found. Press any button on it.', rx + 300, ry + 6, 20, Input.gp.connected ? '#9fe08f' : P.fog, { lw: 3 });
+    if (App.ctlTab === undefined) App.ctlTab = Input.usingPad() ? 'pad' : 'kb';
+    if (UI.button(c, 'tabkb', rx + 40, ry, 250, 56, 'Keyboard', { size: 26, fill: App.ctlTab === 'kb' ? '#4a2a3e' : '#221a2a' })) App.ctlTab = 'kb';
+    if (UI.button(c, 'tabpad', rx + 310, ry, 250, 56, 'Controller', { size: 26, fill: App.ctlTab === 'pad' ? '#4a2a3e' : '#221a2a' })) App.ctlTab = 'pad';
+    ry += 76;
+    if (App.ctlTab === 'kb') {
+      for (const k of ['up', 'left', 'down', 'right', 'dash']) {
+        const waiting = App.rebind === k;
+        txt(c, k[0].toUpperCase() + k.slice(1), rx + 40, ry + 32, 28, P.bone, { align: 'left' });
+        const keyName = Input.binds[k][0].replace('Key', '').replace('Arrow', '').replace('Left', ' L').replace('Right', ' R');
+        if (UI.button(c, 'rb' + k, rx + 220, ry, 300, 64, waiting ? 'Press a key...' : keyName, { size: 28, hot: waiting ? '#5a2a36' : undefined })) {
+          App.rebind = k;
+          Input.capture = code => { if (code !== 'Escape') { Save.data.settings.binds = Save.data.settings.binds || {}; Save.data.settings.binds[k] = code; Save.applyBinds(); Save.write(); } App.rebind = null; Sound.play('uiClick'); };
+        }
+        ry += 76;
+      }
+      if (UI.button(c, 'rbreset', rx + 220, ry, 300, 56, 'Default keys', { size: 24 })) { Save.data.settings.binds = null; Save.applyBinds(); Save.write(); }
+      ry += 70;
+      txt(c, 'Arrow keys always move. Esc or P pauses.', rx + 260, ry + 10, 20, P.fog, { lw: 3 });
+    } else {
+      const rows = [['LS', 'Move (D-pad too)'], ['RS', 'Aim (overrides auto-aim)'], ['A', 'Dash  ·  RB and RT dash too'], ['Start', 'Pause  ·  B resumes'], ['DP', 'Menus  ·  A choose, B back'], ['Y', 'Reroll a level-up']];
+      rows.forEach(([g, l], i) => { const yy = ry + 22 + i * 46; padGlyph(c, g, rx + 80, yy, 36); txt(c, l, rx + 130, yy + 1, 24, P.bone, { align: 'left', lw: 4 }); });
+      ry += rows.length * 46 + 10;
+      if (UI.button(c, 'rumble', rx + 40, ry, 520, 60, 'Vibration: ' + (S.rumble ? 'On' : 'Off'), { size: 28 })) { S.rumble = !S.rumble; Save.write(); if (S.rumble) Input.rumble(0.4, 0.6, 220); }
+      ry += 72;
+      txt(c, Input.gp.connected ? 'Connected: ' + Input.gp.id.replace(/\s*\(.*$/, '').slice(0, 44) : 'No controller found. Press any button on it.', rx + 300, ry + 6, 20, Input.gp.connected ? '#9fe08f' : P.fog, { lw: 3 });
+    }
   }
   if (App.settingsBack !== 'play') {
     if (App.confirm === 'reset') {
       txt(c, 'Erase all progress, coins and unlocks of "' + Profiles.current().name + '"?', rx + 260, ry + 70, 24, P.rose);
-      if (UI.button(c, 'rs_yes', rx + 40, ry + 100, 230, 60, 'Erase', { hot: '#6a1a2a', size: 28 })) { Save.reset(); App.confirm = null; Sound.play('deny'); }
-      if (UI.button(c, 'rs_no', rx + 290, ry + 100, 230, 60, 'Cancel', { size: 28 })) App.confirm = null;
-    } else if (UI.button(c, 'reset', rx + 220, ry + 60, 300, 56, 'Reset progress', { size: 24, hot: '#5a1a2a' })) App.confirm = 'reset';
+      if (UI.button(c, 'rs_yes', rx + 10, ry + 100, 240, bh, 'Erase', { hot: '#6a1a2a', size: 28 })) { Save.reset(); App.confirm = null; Sound.play('deny'); }
+      if (UI.button(c, 'rs_no', rx + 270, ry + 100, 240, bh, 'Cancel', { size: 28 })) App.confirm = null;
+    } else if (UI.button(c, 'reset', K ? rx + 110 : rx + 220, ry + 60, 300, K ? 78 : 56, 'Reset progress', { size: 24, hot: '#5a1a2a' })) App.confirm = 'reset';
   }
-  if (UI.button(c, 'back', 60, H - 110, 220, 64, 'Back', { back: true }) || (Input.backP() && UI.lockT <= 0 && !App.rebind)) {
+  if (K) Scroll.end(c, ry + 210);
+  if (UI.button(c, 'back', ...backBox(), 'Back', { back: true }) || (Input.backP() && UI.lockT <= 0 && !App.rebind)) {
     if (!UI.activated) Sound.play('uiBack');
     App.confirm = null;
     if (App.settingsBack === 'play') go('play', () => { App.overlay = 'pause'; App.ov = { t: 0 }; });
@@ -6789,11 +7059,12 @@ function screenSettings(c, t) {
 /* ------------------------------ CREDITS ------------------------------ */
 function screenCredits(c, t) {
   drawMenuBG(c, t, 0.6);
-  drawLogo(c, W / 2, 230, 130, t);
+  const K = Screen.compact;
+  drawLogo(c, W / 2, K ? 140 : 230, K ? 100 : 130, t);
   const lines = ['Created by Aiden', 'Design, code, art and sound by Claude (Anthropic)', '', 'Every creature is drawn with paths. Every sound is synthesized.', 'No images. No audio files. Just a little wax and a lot of dark.', '', 'Fonts: Pirata One and Grenze (Google Fonts)'];
-  lines.forEach((l, i) => txt(c, l, W / 2, 360 + i * 50, i < 2 ? 34 : 30, i < 2 ? P.flame2 : P.bone, { lw: 5 }));
-  ['mourn', 'rattle', 'drown', 'doll', 'wraithling', 'bloat', 'choirling'].forEach((id, i) => { c.save(); c.translate(W / 2 - 480 + i * 160, 820 + Math.sin(t * 2 + i) * 6); c.scale(1.8, 1.8); EnemyArt[id](c, ENEMIES[id].r, t, { seed: i, look: Math.sin(t + i), face: 1 }); c.restore(); });
-  if (UI.button(c, 'back', 60, H - 110, 220, 64, 'Back', { back: true }) || (Input.backP() && UI.lockT <= 0)) { if (!UI.activated) Sound.play('uiBack'); go('title'); }
+  lines.forEach((l, i) => txt(c, l, W / 2, K ? 232 + i * 44 : 360 + i * 50, i < 2 ? 34 : 30, i < 2 ? P.flame2 : P.bone, { lw: 5 }));
+  ['mourn', 'rattle', 'drown', 'doll', 'wraithling', 'bloat', 'choirling'].forEach((id, i) => { c.save(); c.translate(W / 2 - 480 + i * 160, (K ? 620 : 820) + Math.sin(t * 2 + i) * 6); c.scale(1.8, 1.8); EnemyArt[id](c, ENEMIES[id].r, t, { seed: i, look: Math.sin(t + i), face: 1 }); c.restore(); });
+  if (UI.button(c, 'back', ...backBox(), 'Back', { back: true }) || (Input.backP() && UI.lockT <= 0)) { if (!UI.activated) Sound.play('uiBack'); go('title'); }
 }
 
 /* ------------------------------ ACCOUNTS ------------------------------ */
@@ -6815,7 +7086,7 @@ function newAccountDialog() {
   const cur = Profiles.current(), has = saveHasProgress(Save.data);
   TextModal.open({
     title: 'New account',
-    text: 'Accounts are kept in this browser. To play on another computer, use a transfer code.',
+    text: 'Accounts are kept in this browser. To play on another device, use a transfer code.',
     fields: [{ id: 'name', label: 'Name', value: '', max: 20, placeholder: 'Player ' + (Profiles.list().length + 1) }],
     check: { label: 'Bring the progress from "' + cur.name + '" (it stays there too)', value: has },
     buttons: [
@@ -6847,7 +7118,7 @@ function exportCodeDialog() {
   const code = Profiles.exportCode();
   TextModal.open({
     title: 'Transfer code',
-    text: 'Copy this code, then on the other computer open Accounts and choose "Enter transfer code". It holds all of "' + Profiles.current().name + '"\'s progress.',
+    text: 'Copy this code, then on the other device open Accounts and choose "Enter transfer code". It holds all of "' + Profiles.current().name + '"\'s progress.',
     fields: [{ id: 'code', value: code, multiline: true, readonly: true }],
     buttons: [
       { label: 'Close' },
@@ -6859,7 +7130,7 @@ function importCodeDialog() {
   if (Profiles.full()) { toast('Account limit reached', 'Remove an account first (' + PROFILE_MAX + ' max)', 'ACCOUNTS'); return; }
   TextModal.open({
     title: 'Enter transfer code',
-    text: 'Paste a code from another computer. It becomes a new account here, so nothing on this device is replaced.',
+    text: 'Paste a code from another device. It becomes a new account here, so nothing on this device is replaced.',
     fields: [{ id: 'code', multiline: true, placeholder: 'LW1.…' }],
     buttons: [
       { label: 'Cancel' },
@@ -6875,12 +7146,14 @@ function importCodeDialog() {
 }
 function screenAccounts(c, t) {
   drawMenuBG(c, t, 0.6);
-  txt(c, 'Accounts', W / 2, 80, 80, P.bone, { font: FONT_TITLE, lw: 10 });
-  txt(c, 'Each account keeps its own progress in this browser. Use a transfer code to move one to another computer.', W / 2, 150, 24, P.fog, { lw: 4 });
+  const K = Screen.compact;
+  txt(c, 'Accounts', W / 2, K ? 48 : 80, K ? 60 : 80, P.bone, { font: FONT_TITLE, lw: 10 });
+  txt(c, 'Each account keeps its own progress in this browser. Use a transfer code to move one to another device.', W / 2, K ? 104 : 150, K ? 22 : 24, P.fog, { lw: 4 });
   const modal = TextModal.isOpen();
   const list = Profiles.list(), active = Profiles.current().id;
-  const rx = W / 2 - 600, rw = 840, rh = 76;
-  let y = 200;
+  const rw = K ? Math.min(840, W - 80 - 352) : 840, rx = K ? W / 2 - (rw + 352) / 2 : W / 2 - 600, rh = 76;
+  let y = K ? 146 : 200;
+  if (K) Scroll.begin(c, 'accts', 0, 134, W, 460);
   for (const p of list) {
     const isAct = p.id === active, d = Profiles.peek(p.id);
     if (UI.button(c, 'acc_' + p.id, rx, y, rw, rh, '', {
@@ -6897,11 +7170,12 @@ function screenAccounts(c, t) {
     if (UI.button(c, 'accd_' + p.id, rx + rw + 192, y + 6, 160, rh - 12, 'Remove', { size: 24, noKey: modal, disabled: isAct, hot: '#5a1a2a' }) && !modal) deleteAccountDialog(p.id);
     y += rh + 12;
   }
-  const by = H - 110, bw = 330;
-  if (UI.button(c, 'acc_new', W / 2 - 520, by, bw, 64, 'New account', { size: 28, hot: '#5a2a36', noKey: modal, disabled: Profiles.full() }) && !modal) newAccountDialog();
-  if (UI.button(c, 'acc_exp', W / 2 - 170, by, bw, 64, 'Copy transfer code', { size: 26, noKey: modal }) && !modal) exportCodeDialog();
-  if (UI.button(c, 'acc_imp', W / 2 + 180, by, bw, 64, 'Enter transfer code', { size: 26, noKey: modal, disabled: Profiles.full() }) && !modal) importCodeDialog();
-  if (UI.button(c, 'back', 60, by, 220, 64, 'Back', { back: true, noKey: modal }) && !modal || (!modal && Input.backP() && UI.lockT <= 0)) { if (!UI.activated) Sound.play('uiBack'); go('title'); }
+  if (K) Scroll.end(c, y);
+  const by = K ? 612 : H - 110, bw = K ? Math.min(400, (W - 80 - 40) / 3) : 330, ah = K ? 84 : 64, ax = i => K ? W / 2 - bw / 2 + (i - 1) * (bw + 20) : W / 2 - 520 + i * 350;
+  if (UI.button(c, 'acc_new', ax(0), by, bw, ah, 'New account', { size: 28, hot: '#5a2a36', noKey: modal, disabled: Profiles.full() }) && !modal) newAccountDialog();
+  if (UI.button(c, 'acc_exp', ax(1), by, bw, ah, 'Copy transfer code', { size: 26, noKey: modal }) && !modal) exportCodeDialog();
+  if (UI.button(c, 'acc_imp', ax(2), by, bw, ah, 'Enter transfer code', { size: 26, noKey: modal, disabled: Profiles.full() }) && !modal) importCodeDialog();
+  if (UI.button(c, 'back', ...backBox(), 'Back', { back: true, noKey: modal }) && !modal || (!modal && Input.backP() && UI.lockT <= 0)) { if (!UI.activated) Sound.play('uiBack'); go('title'); }
 }
 
 /* ------------------------------ GALLERY (debug) ------------------------------ */
@@ -7122,7 +7396,8 @@ function frame(now) {
   now /= 1000;
   let dt = Math.min(0.25, now - (last || now)); last = now;
   App.t += dt;
-  fpsT += dt; fpsN++; if (fpsT >= 0.5) { fps = fpsN / fpsT; fpsT = 0; fpsN = 0; }
+  fpsT += dt; fpsN++; if (fpsT >= 0.5) { fps = fpsN / fpsT; fpsT = 0; fpsN = 0; if (App.state === 'play' && !App.overlay && App.st > 2) Screen.watchFps(fps); }
+  TurnHint.update(dt);
   Input.pollGamepad(); Input.updateStickEdges(); handlePadEvents();
   Screen.canvas.classList.toggle('padmode', Input.usingPad());
   // transitions
@@ -7132,8 +7407,8 @@ function frame(now) {
   // gameplay input
   if (App.state === 'play' && G) {
     if (!App.overlay && !App.next) {
-      if (Input.actP('dash') || Input.gpP(0) || Input.gpP(5) || Input.gpP(7)) { G.player.dashBuf = 0.12; if (Input.usingPad()) Input.rumble(0, 0.18, 60); }
-      if (Input.pauseP() && !G.dead && !G.won) { openOverlay('pause'); }
+      if (Input.actP('dash') || Touch.dashP || Input.gpP(0) || Input.gpP(5) || Input.gpP(7)) { G.player.dashBuf = 0.12; if (Input.usingPad()) Input.rumble(0, 0.18, 60); }
+      if ((Input.pauseP() || Touch.pauseP) && !G.dead && !G.won) { openOverlay('pause'); }
       if (DEBUG.on) debugKeys();
     }
     acc += dt * (DEBUG.speed || 1);
@@ -7203,6 +7478,8 @@ function boot() {
   window.addEventListener('keydown', e => { if (e.code === 'F3') { DEBUG.overlay = !DEBUG.overlay; e.preventDefault(); } if (e.code === 'KeyM' && e.ctrlKey) { Sound.muted = !Sound.muted; Sound.applyVolumes(); } });
   document.addEventListener('visibilitychange', () => { if (document.hidden) { Input.clear(); if (App.state === 'play' && G && !App.overlay && !G.dead && !G.won) openOverlay('pause'); } });
   window.addEventListener('pointerdown', () => Sound.start(), { once: false });
+  // phones only unlock sound when a finger lifts
+  window.addEventListener('touchend', () => Sound.start());
   window.addEventListener('keydown', () => Sound.start());
   App.fade = 1;
   if (QS.has('gallery')) setStateNow('gallery');

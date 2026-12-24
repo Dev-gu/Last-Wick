@@ -99,7 +99,8 @@ function frame(now) {
   now /= 1000;
   let dt = Math.min(0.25, now - (last || now)); last = now;
   App.t += dt;
-  fpsT += dt; fpsN++; if (fpsT >= 0.5) { fps = fpsN / fpsT; fpsT = 0; fpsN = 0; }
+  fpsT += dt; fpsN++; if (fpsT >= 0.5) { fps = fpsN / fpsT; fpsT = 0; fpsN = 0; if (App.state === 'play' && !App.overlay && App.st > 2) Screen.watchFps(fps); }
+  TurnHint.update(dt);
   Input.pollGamepad(); Input.updateStickEdges(); handlePadEvents();
   Screen.canvas.classList.toggle('padmode', Input.usingPad());
   // transitions
@@ -109,8 +110,8 @@ function frame(now) {
   // gameplay input
   if (App.state === 'play' && G) {
     if (!App.overlay && !App.next) {
-      if (Input.actP('dash') || Input.gpP(0) || Input.gpP(5) || Input.gpP(7)) { G.player.dashBuf = 0.12; if (Input.usingPad()) Input.rumble(0, 0.18, 60); }
-      if (Input.pauseP() && !G.dead && !G.won) { openOverlay('pause'); }
+      if (Input.actP('dash') || Touch.dashP || Input.gpP(0) || Input.gpP(5) || Input.gpP(7)) { G.player.dashBuf = 0.12; if (Input.usingPad()) Input.rumble(0, 0.18, 60); }
+      if ((Input.pauseP() || Touch.pauseP) && !G.dead && !G.won) { openOverlay('pause'); }
       if (DEBUG.on) debugKeys();
     }
     acc += dt * (DEBUG.speed || 1);
@@ -180,6 +181,8 @@ function boot() {
   window.addEventListener('keydown', e => { if (e.code === 'F3') { DEBUG.overlay = !DEBUG.overlay; e.preventDefault(); } if (e.code === 'KeyM' && e.ctrlKey) { Sound.muted = !Sound.muted; Sound.applyVolumes(); } });
   document.addEventListener('visibilitychange', () => { if (document.hidden) { Input.clear(); if (App.state === 'play' && G && !App.overlay && !G.dead && !G.won) openOverlay('pause'); } });
   window.addEventListener('pointerdown', () => Sound.start(), { once: false });
+  // phones only unlock sound when a finger lifts
+  window.addEventListener('touchend', () => Sound.start());
   window.addEventListener('keydown', () => Sound.start());
   App.fade = 1;
   if (QS.has('gallery')) setStateNow('gallery');

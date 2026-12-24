@@ -210,7 +210,8 @@ function hurtPlayer(dmg, sx, sy) {
       for (const e of G.enemies) if (dist2(e.x, e.y, p.x, p.y) < 420 * 420) damageEnemy(e, 999 * chapterDef().hp, p.x, p.y, 600, { noCrit: true });
       Sound.play('levelup');
     } else {
-      p.hp = 0; G.dead = true; G.deadT = 0; RunSave.clear(); // a death ends the run for good Input.rumble(1, 1, 700); G.slow = 0.25; G.slowT = 1.8;
+      p.hp = 0; G.dead = true; G.deadT = 0; RunSave.clear(); // a death ends the run for good
+      Input.rumble(1, 1, 700); G.slow = 0.25; G.slowT = 1.8;
       Sound.play('gameOver'); Music.set('none');
       FX.burst(p.x, p.y - 20, 40, { col: P.wax, spd: 380, life: 1, size: 5, grav: 400 });
       FX.smoke(p.x, p.y - 40, 12);
@@ -278,7 +279,7 @@ function updateAim() {
   const now = performance.now() / 1000;
   const gp = Input.gp;
   if (gp.connected && Math.hypot(gp.rx, gp.ry) > 0.35) { p.aim = Math.atan2(gp.ry, gp.rx); p.aimMode = 'stick'; return; }
-  const useMouse = set.aim === 'mouse' || (set.aim === 'hybrid' && now - Input.mouse.lastMove < 2.5 && Input.lastDevice !== 'pad');
+  const useMouse = !Input.usingTouch() && (set.aim === 'mouse' || (set.aim === 'hybrid' && now - Input.mouse.lastMove < 2.5 && Input.lastDevice !== 'pad'));
   if (useMouse) {
     const Z = ZOOM, sx = W / 2 + (p.x - G.cam.x) * Z, sy = H / 2 + (p.y - G.cam.y - 12) * Z;
     p.aim = Math.atan2(Input.mouse.y - sy, Input.mouse.x - sx); p.aimMode = 'mouse';

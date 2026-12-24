@@ -29,6 +29,16 @@ Plug in any standard controller (Xbox, PlayStation, Switch Pro) and press a butt
 
 Vibration can be turned off in Settings > Controller. Unplugging the controller mid-run pauses the game.
 
+### Phones and tablets
+Open the same link on a phone and play with your thumbs, held sideways.
+
+- **Move:** drag anywhere on the left half of the screen
+- **Dash:** tap anywhere on the right half
+- **Pause:** the button in the top right corner
+- **Menus:** tap to choose, drag to scroll
+
+Phones get bigger text and buttons and their own menu layouts. If rotation lock is on, the game draws itself sideways, so just turn the phone. On Android the game goes fullscreen at the first tap (Settings > Fullscreen switches it off). Phones and computers keep separate saves; use a transfer code to move an account between them.
+
 ### Comfort
 **Screen shake** and **Camera lock-on sway** (the camera leaning toward whatever your weapons lock onto) are separate switches in Settings. With both off the camera stays perfectly still on your character. Players who had shake off before this option existed get the still camera automatically.
 
@@ -301,6 +311,7 @@ Download `index.html` and open it in any modern browser. It works offline (fonts
 - `src/audio.js`: synthesized sound effects and the generative gothic waltz
 - `src/game_*.js`: run state, spawning, enemy AI, weapons, bosses
 - `src/render.js`, `src/ui.js`, `src/screens.js`: drawing, HUD and menus
+- `src/touch.js`: thumbstick, dash and pause buttons, menu scrolling and the turn-your-phone hint; `Screen.compact` in `src/engine.js` turns on the phone layouts
 
 Debug URL flags: `?debug` (F-key cheats, F3 overlay), `?gallery` (art sheet), `?bot=1&speed=8&god` (autoplay bot; add `&char=sexton`, `&mode=endless`, `&hard`, `&fast`).
 
