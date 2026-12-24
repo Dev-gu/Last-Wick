@@ -9,4 +9,4 @@ Or download **Last-Wick.html** below and open it in any modern browser. It runs 
 - A Lore codex with 90 pages of Gloam's story, unlocked as you play
 - 4 characters, 10 weapons, 13 relics and Wax Shrine upgrades
 
-**Controls:** WASD or arrow keys to move, Space to dash, Esc or P to pause. Gamepad supported.
+**Controls:** WASD or arrow keys to move, Space to dash, Esc or P to pause. Gamepad supported. On phones and tablets, drag on the left side to move and tap the right side to dash.

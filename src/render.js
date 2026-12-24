@@ -23,7 +23,8 @@ function initRenderAssets() {
   for (let i = 0; i < id.data.length; i += 4) { const n = Math.random() * 255; id.data[i] = id.data[i + 1] = id.data[i + 2] = n; id.data[i + 3] = 22; }
   gc.putImageData(id, 0, 0);
 }
-const ZOOM = 1.32;
+const ZOOM_FULL = 1.32;
+let ZOOM = ZOOM_FULL; // set by Screen.resize()
 const DANGER = () => Save.data.settings.colorblind ? '#ffd23f' : P.danger;
 const DANGER_RGB = () => Save.data.settings.colorblind ? '255,210,63' : '255,45,85';
 
@@ -224,7 +225,7 @@ function drawDarkness(c, vx0, vy0, t) {
   c.save(); c.setTransform(1, 0, 0, 1, 0, 0);
   c.restore();
   // draw lightmap in screen space: undo camera by drawing at view origin
-  c.drawImage(lightCv, vx0, vy0, W / Z, H / Z);
+  c.drawImage(lightCv, 0, 0, W * k, H * k, vx0, vy0, W / Z, H / Z);
 }
 
 function drawPlayer(c, a, t) {

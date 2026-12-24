@@ -3,7 +3,8 @@
    ENGINE — math, RNG, screen scaling, input (keyboard/mouse/gamepad),
    pools, spatial hash, save storage.
    ========================================================================= */
-const W = 1920, H = 1080, TAU = Math.PI * 2, DT = 1 / 60;
+let W = 1920, H = 1080; // the logical screen; Screen.resize() changes it on phones
+const TAU = Math.PI * 2, DT = 1 / 60;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const lerp = (a, b, t) => a + (b - a) * t;
 const dist2 = (ax, ay, bx, by) => { const dx = ax - bx, dy = ay - by; return dx * dx + dy * dy; };
@@ -47,38 +48,68 @@ function weighted(list, wf) {
 }
 
 // ---- Screen: fixed logical 1920x1080, letterboxed, DPR aware ----
+// Phones get a compact screen instead: 720 units tall and as wide as the phone, so
+// text and buttons come out about 1.5x bigger. Held upright, a phone gets the game
+// drawn sideways, so it plays even with rotation lock on.
+const PHONE_MAX = 560; // shortest side in CSS px that still counts as a phone
 const Screen = {
   canvas: null, ctx: null, scale: 1, ox: 0, oy: 0, dpr: 1, px: 1,
+  touch: false, compact: false, rot: false, quality: 1, slowN: 0,
   init() {
     this.canvas = document.getElementById('game');
     this.ctx = this.canvas.getContext('2d', { alpha: false });
+    this.touch = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
+    if (this.touch) Input.lastDevice = 'touch';
     window.addEventListener('resize', () => this.resize());
+    // some phones report the old size until the turn has finished
+    window.addEventListener('orientationchange', () => { Touch.clear(); setTimeout(() => this.resize(), 100); setTimeout(() => this.resize(), 500); });
     this.resize();
   },
+  sawTouch() {
+    if (this.touch) return;
+    if (Math.min(window.innerWidth, window.innerHeight) < PHONE_MAX) { this.touch = true; this.resize(); }
+  },
   resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const iw = Math.max(1, window.innerWidth), ih = Math.max(1, window.innerHeight);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2) * this.quality;
+    const cw = Math.max(1, window.innerWidth), ch = Math.max(1, window.innerHeight);
+    this.compact = this.touch && Math.min(cw, ch) < PHONE_MAX;
+    this.rot = this.compact && ch > cw;
+    const iw = this.rot ? ch : cw, ih = this.rot ? cw : ch;
+    H = this.compact ? 720 : 1080;
+    W = this.compact ? Math.round(clamp(H * iw / ih, 1280, 1728)) : 1920;
+    ZOOM = this.compact ? ZOOM_FULL * W / 1920 * 0.94 : ZOOM_FULL;
     this.dpr = dpr;
-    this.canvas.width = Math.round(iw * dpr);
-    this.canvas.height = Math.round(ih * dpr);
-    this.canvas.style.width = iw + 'px';
-    this.canvas.style.height = ih + 'px';
+    this.canvas.width = Math.round(cw * dpr);
+    this.canvas.height = Math.round(ch * dpr);
+    this.canvas.style.width = cw + 'px';
+    this.canvas.style.height = ch + 'px';
+    this.cw = cw;
     this.scale = Math.min(iw / W, ih / H);
     this.ox = (iw - W * this.scale) / 2;
     this.oy = (ih - H * this.scale) / 2;
     this.px = this.scale * dpr;
   },
+  // touch devices that cannot keep up draw at a lower resolution
+  watchFps(fps) {
+    if (!this.touch || this.quality <= 0.5) return;
+    this.slowN = fps < 42 ? this.slowN + 1 : 0;
+    if (this.slowN >= 4) { this.slowN = 0; this.quality = Math.max(0.5, this.quality * 0.8); this.resize(); }
+  },
   begin() {
-    const c = this.ctx;
+    const c = this.ctx, p = this.px, ox = this.ox * this.dpr, oy = this.oy * this.dpr;
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.fillStyle = '#000';
     c.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    c.setTransform(this.px, 0, 0, this.px, this.ox * this.dpr, this.oy * this.dpr);
+    if (this.rot) c.setTransform(0, p, -p, 0, this.canvas.width - oy, ox);
+    else c.setTransform(p, 0, 0, p, ox, oy);
     c.save();
     c.beginPath(); c.rect(0, 0, W, H); c.clip();
   },
   end() { this.ctx.restore(); },
-  toLogical(px, py) { return [(px - this.ox) / this.scale, (py - this.oy) / this.scale]; },
+  toLogical(px, py) {
+    if (this.rot) { const x = py; py = this.cw - px; px = x; }
+    return [(px - this.ox) / this.scale, (py - this.oy) / this.scale];
+  },
 };
 
 // ---- Input ----
@@ -117,20 +148,19 @@ const Input = {
     window.addEventListener('gamepaddisconnected', e => { this.padEvents.push({ on: false, id: e.gamepad.id }); });
     canvas.addEventListener('contextmenu', e => e.preventDefault());
     canvas.addEventListener('wheel', e => { this.mouse.wheel += Math.sign(e.deltaY); e.preventDefault(); }, { passive: false });
-    // touch: tap acts as a click for menus
-    canvas.addEventListener('touchstart', e => { const t = e.changedTouches[0]; pos(t); this.mouse.pressed = true; this.mouse.down = true; this.anyPressed = true; e.preventDefault(); }, { passive: false });
-    canvas.addEventListener('touchend', e => { this.mouse.down = false; this.mouse.released = true; e.preventDefault(); }, { passive: false });
+    Touch.init(canvas);
   },
   clear() {
     for (const k in this.down) this.down[k] = false;
     this.mouse.down = false;
+    Touch.clear();
   },
   key(code) { return !!this.down[code]; },
   keyP(code) { return !!this.pressed[code]; },
   act(name) { const b = this.binds[name]; for (let i = 0; i < b.length; i++) if (this.down[b[i]]) return true; return false; },
   actP(name) { const b = this.binds[name]; for (let i = 0; i < b.length; i++) if (this.pressed[b[i]]) return true; return false; },
   gpP(i) { return !!this.gp.pressed[i]; },
-  // movement vector (normalized), keyboard + left stick
+  // movement vector (normalized), keyboard + left stick + thumbstick
   move() {
     let x = (this.act('right') ? 1 : 0) - (this.act('left') ? 1 : 0);
     let y = (this.act('down') ? 1 : 0) - (this.act('up') ? 1 : 0);
@@ -139,6 +169,7 @@ const Input = {
       if (m > 0.2) { const s = Math.min(1, (m - 0.2) / 0.8) / m; x += gx * s; y += gy * s; }
       if (this.gp.btn[14]) x -= 1; if (this.gp.btn[15]) x += 1; if (this.gp.btn[12]) y -= 1; if (this.gp.btn[13]) y += 1;
     }
+    const tm = Touch.move(); x += tm[0]; y += tm[1];
     const l = Math.hypot(x, y);
     if (l > 1) { x /= l; y /= l; }
     return [x, y];
@@ -149,7 +180,7 @@ const Input = {
     for (let i = 0; i < gps.length; i++) if (gps[i] && gps[i].connected) { g = gps[i]; break; }
     const gp = this.gp;
     gp.prev = gp.btn; gp.btn = []; gp.pressed = [];
-    if (!g) { gp.connected = false; gp.index = -1; if (this.lastDevice === 'pad') this.lastDevice = 'kb'; return; }
+    if (!g) { gp.connected = false; gp.index = -1; if (this.lastDevice === 'pad') this.lastDevice = Screen.touch ? 'touch' : 'kb'; return; }
     gp.connected = true; gp.index = g.index; gp.id = g.id;
     gp.lx = g.axes[0] || 0; gp.ly = g.axes[1] || 0; gp.rx = g.axes[2] || 0; gp.ry = g.axes[3] || 0;
     for (let i = 0; i < g.buttons.length; i++) {
@@ -162,10 +193,14 @@ const Input = {
     if (Math.hypot(gp.lx, gp.ly) > 0.4 || Math.hypot(gp.rx, gp.ry) > 0.5) this.lastDevice = 'pad';
   },
   usingPad() { return this.gp.connected && this.lastDevice === 'pad'; },
+  usingTouch() { return this.lastDevice === 'touch'; },
   // dual-motor rumble; weaker requests never cut off a stronger one that is still playing
   rumble(strong, weak, ms) {
     try {
-      if (!this.gp.connected || !Save.data.settings.rumble) return;
+      if (!Save.data.settings.rumble) return;
+      // phones that can vibrate only buzz for the big moments
+      if (this.usingTouch()) { if (strong >= 0.4 && navigator.vibrate) navigator.vibrate(Math.min(ms, 300) * 0.5); return; }
+      if (!this.gp.connected) return;
       const now = performance.now();
       if (now < this.rumbleUntil && Math.max(strong, weak) < this.rumbleMag) return;
       const g = navigator.getGamepads()[this.gp.index], va = g && g.vibrationActuator;
@@ -198,6 +233,7 @@ const Input = {
     for (const k in this.pressed) delete this.pressed[k];
     this.mouse.pressed = false; this.mouse.released = false; this.mouse.rpressed = false; this.mouse.wheel = 0;
     this.anyPressed = false;
+    Touch.endFrame();
     for (const k in this._stickNow) this._stickNow[k] = false;
   },
 };
